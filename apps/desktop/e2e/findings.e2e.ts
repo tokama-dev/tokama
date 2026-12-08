@@ -87,10 +87,11 @@ flow(
     // The item runs while the agent answers, then it is done again with the follow-up on its card.
     await expect.poll(() => drawer(page).locator(".result-card .fe-qa").count(), { message: "the finished card with the answer", timeout: 15_000 }).toBe(1);
     const again = drawer(page).locator(".result-card");
-    expect(await again.locator(".fe-label").first().innerText()).toBe("Follow-ups · 1");
-    expect(await again.locator(".fe-qa .fe-words").first().innerText()).toBe("Which release added the list cursor?");
-    expect(await again.locator(".rc-label").first().innerText()).toMatch(/^Done · findings delivered$/i);
-    expect(await again.getByRole("button", { name: "Ask a follow-up…" }).count()).toBe(1);
+    // The card is redrawn as the item runs and ends again: each read waits for what it expects.
+    await expect.poll(() => again.locator(".fe-label").first().innerText(), { message: "the follow-up count", timeout: 15_000 }).toBe("Follow-ups · 1");
+    await expect.poll(() => again.locator(".fe-qa .fe-words").first().innerText(), { message: "the question on the card", timeout: 15_000 }).toBe("Which release added the list cursor?");
+    await expect.poll(() => again.locator(".rc-label").first().innerText(), { message: "the card done again", timeout: 15_000 }).toMatch(/^Done · findings delivered$/i);
+    await expect.poll(() => again.getByRole("button", { name: "Ask a follow-up…" }).count(), { message: "the button stays", timeout: 15_000 }).toBe(1);
     // The row says how many follow-ups, and keeps the next step.
     await drawer(page).getByRole("button", { name: "Close" }).click();
     await expect.poll(() => row(page, ASKED).innerText(), { message: "the row with the follow-up count", timeout: 15_000 }).toContain("findings delivered · 1 follow-up");
