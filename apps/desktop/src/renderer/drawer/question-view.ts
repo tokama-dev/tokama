@@ -26,6 +26,9 @@ const TEXT = {
   more: (count: number) => `${count} more ${count === 1 ? "question was" : "questions were"} left out`,
 } as const;
 
+/** "2 more questions were left out": the line under the questions when the agent wrote more ASK lines than the engine carries. */
+export const moreQuestionsLine = (count: number): string => TEXT.more(count);
+
 export interface QuestionView {
   readonly title: string;
   /** The titles of the questions, in order; none for an attempt that changed nothing. */

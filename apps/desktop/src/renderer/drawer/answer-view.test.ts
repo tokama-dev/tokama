@@ -1,6 +1,6 @@
 import type { ItemRecord } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { openQuestions, unsureCount } from "./answer-view.js";
+import { leftOutQuestions, openQuestions, unsureCount } from "./answer-view.js";
 
 const plan = (unsure: readonly boolean[]) => ({
   choices: unsure.map((flag, index) => ({ open: `Choice ${index + 1}`, picked: "a pick", ...(flag && { unsure: true as const }) })),
@@ -52,5 +52,21 @@ describe("openQuestions", () => {
     const item = waiting({ kind: "plan_approval" }, said([true, true]));
     const later = { ...item, steps: [{ ...item.steps[0]!, attempts: [...item.steps[0]!.attempts!, { attempt: 2, result: "passed", checks: [], said: said([true]) }] }] } as unknown as ItemRecord;
     expect(openQuestions(later)).toBe(1);
+  });
+});
+
+describe("leftOutQuestions", () => {
+  const asked = (left: number) => ({ ...said([false]), asks: { questions: Array.from({ length: 6 }, (_, at) => ({ title: `Q${at + 1}?`, type: "text", options: [], picks: [] })), moreQuestions: left } });
+
+  it("says how many questions were left out of a plan approval and of a commit approval with seven ASK lines", () => {
+    expect(leftOutQuestions(waiting({ kind: "plan_approval" }, asked(1)))).toBe("1 more question was left out");
+    expect(leftOutQuestions(waiting({ kind: "plan_approval", hasDiff: true }, asked(3)))).toBe("3 more questions were left out");
+  });
+
+  it("says nothing when none were left out, when nothing waits, or for a decision with no ASK lines", () => {
+    expect(leftOutQuestions(waiting({ kind: "plan_approval" }, asked(0)))).toBeUndefined();
+    expect(leftOutQuestions(waiting({ kind: "plan_approval" }, asked(1), "running"))).toBeUndefined();
+    expect(leftOutQuestions(waiting({ kind: "plan_approval", proposes: "no_change" }, asked(1)))).toBeUndefined();
+    expect(leftOutQuestions(waiting({ kind: "plan_approval" }, said([true])))).toBeUndefined();
   });
 });
