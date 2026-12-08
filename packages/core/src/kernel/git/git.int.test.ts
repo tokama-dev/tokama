@@ -685,6 +685,38 @@ describe("API on a real repo", () => {
     expect(started).toHaveLength(1);
   });
 
+  it("stageTree reads the nested repos of the base commit once per folder and commit, and still stages what changed in between", SLOW, async () => {
+    // A nested repo in the base commit: a pointer at a commit (the repo's own), checked out as a plain folder.
+    const nested = (await plain(repo, "rev-parse", "HEAD")).trim();
+    await plain(repo, "update-index", "--add", "--cacheinfo", `160000,${nested},libs/payments`);
+    await plain(repo, "commit", "-q", "-m", "add a pointer");
+    const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+    const { git: counted, started } = countingGit();
+    const linkReads = () => started.filter((words) => words.endsWith("ls-files --stage -z")).length;
+
+    const first = value(await counted.stageTree(repo, base, []));
+    expect(linkReads()).toBe(1);
+    write(join(repo, "b.txt"), "new\n");
+    const second = value(await counted.stageTree(repo, base, []));
+    const third = value(await counted.stageTree(repo, base, []));
+    expect(linkReads()).toBe(1);
+    if (first.kind !== "staged" || second.kind !== "staged" || third.kind !== "staged") throw new Error("expected staged trees");
+    expect(second.tree).not.toBe(first.tree);
+    expect(third).toEqual(second);
+    // The pointer is as the base commit has it, in every tree.
+    for (const staged of [first, second]) expect(await plain(repo, "ls-tree", staged.tree, "libs/payments")).toBe(`160000 commit ${nested}\tlibs/payments\n`);
+    expect(await plain(repo, "ls-tree", "--name-only", second.tree)).toContain("b.txt");
+    // Another folder of the same repo reads for itself.
+    const other = join(root, "wt-links");
+    value(await counted.worktreeAdd(repo, other, "item-links", base));
+    value(await counted.stageTree(other, base, []));
+    expect(linkReads()).toBe(2);
+    // A name is not an id that stays: it is read each time (git refuses it as a tree to `read-tree` only when it is not a commit).
+    value(await counted.stageTree(repo, "HEAD", []));
+    value(await counted.stageTree(repo, "HEAD", []));
+    expect(linkReads()).toBe(4);
+  });
+
   it("restoreTree removes added files, brings edited and deleted ones back, and leaves ignored files and the repo's index alone", SLOW, async () => {
     write(join(repo, ".gitignore"), "ignored.txt\ncache/\n");
     write(join(repo, "keep.txt"), "keep\n");

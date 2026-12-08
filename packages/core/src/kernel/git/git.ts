@@ -119,9 +119,11 @@ const PROBE_MAX_AGE_MS = 60_000;
 const PROBE_FILE_MAX_BYTES = 256 * 1024;
 /** Repos whose probe result is kept per `createGit` instance. */
 const PROBE_CACHE_SIZE = 64;
-/** A full SHA-1 or SHA-256 object id followed by `^{tree}`. */
+/** A full SHA-1 or SHA-256 object id. */
+const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** A full object id followed by `^{tree}`. */
 const FULL_ID_TREE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\^\{tree\}$/;
-/** `<commit>^{tree}` answers kept per `createGit` instance. */
+/** `<commit>^{tree}` answers and nested-repo lists kept per `createGit` instance. */
 const OBJECT_CACHE_SIZE = 256;
 
 export type GitErrorReason =
@@ -801,6 +803,9 @@ export function createGit(options: GitOptions): Git {
 
   /** Per repo folder and `<full commit id>^{tree}`: the tree id git found. */
   const treeIds = new Map<string, string>();
+  /** Per repo folder and full base commit id: the nested repos (mode 160000) of its tree, for `stageTree`. */
+  const baseGitlinks = new Map<string, string[]>();
+
   /** The records of one config file, as `configList` returns them. Outside any repo: only the named file is read. */
   const configRecords = (file: string): Promise<GitResult<string[]>> =>
     map(raw(tmpdir(), ["config", "--file", file, "--list", "-z"]), (out) => out.split("\0").filter((record) => record !== ""));
@@ -938,8 +943,15 @@ export function createGit(options: GitOptions): Git {
         if (!untracked.ok) return untracked;
         const embedded = untracked.value.split("\0").filter((path) => path.endsWith("/"));
         if (embedded.length > 0) return ok({ kind: "embedded", paths: embedded });
-        const links = await gitlinks(repo, env);
+        // The nested repos of the scratch index are those of the base tree (the flags set above change no mode), and a full commit id never changes: asked once per repo folder and commit.
+        const linksKey = FULL_COMMIT_ID.test(baseCommit) ? `${repo}\0${baseCommit}` : undefined;
+        const knownLinks = linksKey === undefined ? undefined : baseGitlinks.get(linksKey);
+        const links = knownLinks !== undefined ? ok(knownLinks) : await gitlinks(repo, env);
         if (!links.ok) return links;
+        if (linksKey !== undefined && knownLinks === undefined) {
+          baseGitlinks.set(linksKey, links.value);
+          if (baseGitlinks.size > OBJECT_CACHE_SIZE) baseGitlinks.delete(baseGitlinks.keys().next().value!);
+        }
         const added = await git(repo, [...inTree, "add", "-A", ...leaveGitlinks(links.value)], env);
         if (!added.ok) return added;
         return await map(git(repo, ["write-tree"], env), (out): StagedTree => ({ kind: "staged", tree: out.trim() }));
