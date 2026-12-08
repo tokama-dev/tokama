@@ -5,7 +5,7 @@
 // agent text are rendered as React text only.
 import { useState } from "react";
 import { Button } from "../ui/Button.js";
-import type { NoteLine, NoteView } from "./result-view.js";
+import { MARKS, type NoteLine, type NoteView } from "./result-view.js";
 
 const TEXT = {
   label: "Your notes",
@@ -62,7 +62,16 @@ export function NotesBlock({ notes }: { readonly notes: readonly NoteView[] }) {
         {notes.map((note) => (
           <li key={note.number} className="rc-note">
             <span className="rc-note-given">{note.answer === undefined ? TEXT.wrote(note.givenAt) : TEXT.answered(note.answer.agent, note.givenAt)}</span>
-            <NoteText text={note.text} number={note.number} />
+            {note.leftOut ? (
+              <p className="rc-note-given">
+                <span className="rc-mark" aria-hidden="true">
+                  {MARKS.warn.symbol}
+                </span>{" "}
+                {note.text}
+              </p>
+            ) : (
+              <NoteText text={note.text} number={note.number} />
+            )}
             {note.lines.map((line, index) => (
               <Line key={index} line={line} />
             ))}

@@ -649,6 +649,69 @@ finish: [commit]
     expect(reply).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 
+  it("refuses remove_repo while an item of the repo is running, and removes it once the item is stopped", SLOW, async () => {
+    const runtime = scripted(["hang"]);
+    const { client } = await engine(runtime);
+    const id = await start(client);
+    await runtime.hanging;
+    const before = readFileSync(join(home, "repos.yaml"), "utf8");
+    expect(await client.command({ type: "remove_repo", repoId: "orders-api" })).toEqual({
+      ok: false,
+      error: { code: "invalid_state", message: "An item of this repo is running or waiting for an answer. Stop it or let it finish, then remove the repo." },
+    });
+    expect(readFileSync(join(home, "repos.yaml"), "utf8")).toBe(before);
+    expect(existsSync(join(home, "removed-repos.json"))).toBe(false);
+    await client.command({ type: "stop_item", itemId: id });
+    expect(await client.command({ type: "remove_repo", repoId: "orders-api" })).toEqual({ ok: true, data: null });
+  });
+
+  it("refuses remove_repo while an item that only reads the repo is running", SLOW, async () => {
+    const other = join(root, "payments-api");
+    mkdirSync(other);
+    writeFileSync(join(other, "schema.sql"), "-- payments-api\n");
+    const sh = (...args: string[]) => spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: other, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+    sh("init", "-q", "-b", "main");
+    sh("add", "-A");
+    sh("commit", "-q", "-m", "seed");
+    writeFileSync(join(home, "repos.yaml"), `${readFileSync(join(home, "repos.yaml"), "utf8")}  - id: payments-api\n    path: ${other}\n    base_branch: main\n    checks: []\n`);
+    const runtime = scripted(["hang"]);
+    const { client } = await engine(runtime);
+    const id = await start(client, { workflowId: "builtin/ask", text: "Why is the name cut?", readRepoIds: ["payments-api"] as never });
+    await runtime.hanging;
+    expect(await client.command({ type: "remove_repo", repoId: "payments-api" })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+    await client.command({ type: "stop_item", itemId: id });
+    expect(await client.command({ type: "remove_repo", repoId: "payments-api" })).toEqual({ ok: true, data: null });
+  });
+
+  it("discards a stopped item after its repo was removed, also after an engine restart: the worktree and branch go, and the records hold no path", SLOW, async () => {
+    const runtime = scripted(["hang"]);
+    const first = await engine(runtime);
+    const id = await start(first.client);
+    await runtime.hanging;
+    const second = await start(first.client);
+    await waitItem(first.client, second, (i) => i.steps[0]?.attempts?.length === 1, "the second attempt");
+    await first.client.command({ type: "stop_item", itemId: id });
+    await first.client.command({ type: "stop_item", itemId: second });
+    expect(git("worktree", "list")).toContain(".tokama/wt");
+    expect(git("branch", "--list", "tokama/*")).toContain("tokama/");
+    expect(await first.client.command({ type: "remove_repo", repoId: "orders-api" })).toEqual({ ok: true, data: null });
+    // At once, with no restart: the engine read the note when the repo was removed.
+    expect(await first.client.command({ type: "finish_item", itemId: second, action: "discard" })).toEqual({ ok: true, data: null });
+    const now = await waitItem(first.client, second, (i) => i.finish?.worktreeRemoved === true, "discarded without a restart");
+    expect(now.finish?.failed).toBeUndefined();
+    // The repo is gone from Tokama; its folder and the item's worktree are not.
+    expect(existsSync(join(repoPath, ".tokama", "wt"))).toBe(true);
+    expect(readFileSync(join(home, "items", id, "events.jsonl"), "utf8")).not.toContain(repoPath);
+    await first.stop();
+
+    const { client } = await engine(scripted([{ writes: {} }]));
+    expect(await client.command({ type: "finish_item", itemId: id, action: "discard" })).toEqual({ ok: true, data: null });
+    const discarded = await waitItem(client, id, (i) => i.finish?.worktreeRemoved === true, "discarded");
+    expect(discarded.finish?.failed).toBeUndefined();
+    expect(git("worktree", "list")).not.toContain(".tokama/wt");
+    expect(git("branch", "--list", "tokama/*")).toBe("");
+  });
+
   it("keeps a repo named builtin that repos.yaml already holds, reports it, and loads none of its workflows", SLOW, async () => {
     writeFileSync(join(home, "repos.yaml"), `format: 1\nrepos:\n  - id: builtin\n    path: ${repoPath}\n    base_branch: main\n    checks: []\n`);
     const { client } = await engine(scripted([{ writes: {} }]));

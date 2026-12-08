@@ -23,6 +23,8 @@ export interface ListRequest {
   /** Only done and failed items that ended at or after this time (epoch ms), whenever they started. */
   readonly endedAfter?: number | undefined;
   readonly repo?: string | undefined;
+  /** Only items with no repo. */
+  readonly noRepo?: true | undefined;
   readonly workflow?: string | undefined;
   /** The search text; undefined or empty for none. */
   readonly q?: string | undefined;
@@ -52,7 +54,7 @@ export interface WorkList {
   readonly retry: (group: GroupKey) => void;
 }
 
-const keyOf = (request: ListRequest) => JSON.stringify([request.group, request.since, request.endedAfter, request.repo, request.workflow, request.q ?? ""]);
+const keyOf = (request: ListRequest) => JSON.stringify([request.group, request.since, request.endedAfter, request.repo, request.noRepo, request.workflow, request.q ?? ""]);
 
 const empty = (request: ListRequest): GroupPage => ({ request, items: [], total: undefined, days: new Map(), cursor: undefined, loading: "first", failed: undefined });
 
@@ -98,6 +100,7 @@ export function useWorkList(bridge: TokamaBridge, connected: boolean, requests: 
           ...(request.since !== undefined && { since: request.since }),
           ...(request.endedAfter !== undefined && { endedAfter: request.endedAfter }),
           ...(request.repo !== undefined && { repo: request.repo }),
+          ...(request.noRepo === true && { noRepo: true as const }),
           ...(request.workflow !== undefined && { workflow: request.workflow }),
           ...(request.q !== undefined && request.q !== "" && { q: request.q }),
           ...(before !== undefined && { before }),

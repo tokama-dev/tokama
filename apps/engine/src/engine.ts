@@ -710,7 +710,12 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           ...(mcp === undefined ? {} : { mcp }),
         });
       }
-      if (command.type === "remove_repo") return removeRepo(repoOptions(home), command.repoId);
+      if (command.type === "remove_repo") {
+        // An item still working or waiting needs its repo; a finished one can be discarded after.
+        const unfinished = (await realEngine)?.unfinishedItems(command.repoId) ?? 0;
+        if (unfinished > 0) return err({ code: "invalid_state", message: `${unfinished === 1 ? "An item of this repo is" : `${unfinished} items of this repo are`} running or waiting for an answer. Stop ${unfinished === 1 ? "it" : "them"} or let ${unfinished === 1 ? "it" : "them"} finish, then remove the repo.` });
+        return removeRepo(repoOptions(home), command.repoId);
+      }
       let mcp: RepoMcpChoice | undefined;
       if (command.startMcpServers !== undefined || command.approveMcpServers !== undefined) {
         const loaded = await loadRepos({ tokamaHome: home });

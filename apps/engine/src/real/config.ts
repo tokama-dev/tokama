@@ -27,12 +27,14 @@ import {
   type LoadedAgents,
   loadBuiltins,
   loadPersonalWorkflows,
+  loadRemovedRepos,
   loadRepos,
   loadWorkflows,
   mayReadRepos,
   mayRunWithoutRepo,
   offersCommitByItself,
   PERSONAL_WORKFLOWS_DIR,
+  type RemovedRepo,
   type Repo,
   type RepoId,
   RESERVED_REPO_IDS,
@@ -50,6 +52,8 @@ export type ConfigProblem = Health["config"][number];
 
 export interface Config {
   readonly repos: readonly Repo[];
+  /** Repos removed from Tokama, by id: only Discard of their items uses them. */
+  readonly removedRepos: ReadonlyMap<RepoId, RemovedRepo>;
   /** The connections of connections.yaml, as `setup` lists them. */
   readonly connections: readonly ConnectionSummary[];
   /** Personal and built-in agents: the ones built-in workflows are checked against. */
@@ -105,7 +109,7 @@ export async function loadConfig(tokamaHome: string): Promise<Config> {
     const file = load.origin === "builtin" ? load.file : `${load.origin}/${load.file}`;
     report(file, load.problems.map((p) => `line ${p.line}: ${p.message}`).join(" "));
   }
-  return { repos, connections, homeAgents, repoAgents, workflows, problems };
+  return { repos, removedRepos: await loadRemovedRepos(tokamaHome), connections, homeAgents, repoAgents, workflows, problems };
 }
 
 /**

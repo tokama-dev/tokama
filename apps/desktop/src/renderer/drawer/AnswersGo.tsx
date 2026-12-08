@@ -3,7 +3,7 @@
 // one note, it says so and Approve waits (`useAnswersOver`).
 import type { ItemRecord } from "@tokama/core";
 import { Button } from "../ui/Button.js";
-import { questionKey } from "./answer-view.js";
+import { leftOutQuestions, questionKey } from "./answer-view.js";
 import { answersOver, doubtChanges, pendingAnswers, useKeptAnswers } from "./wizard.js";
 
 type Waiting = Pick<ItemRecord, "id" | "state" | "decision" | "steps">;
@@ -22,7 +22,20 @@ export function useAnswersOver(item: Waiting): number {
   return answersOver(item, answers) + doubtChanges(item, answers);
 }
 
-export function AnswersGo({ item, agent = "the agent", onReview }: { readonly item: Waiting; readonly agent?: string | undefined; readonly onReview?: (() => void) | undefined }) {
+type AnswersGoProps = { readonly item: Waiting; readonly agent?: string | undefined; readonly onReview?: (() => void) | undefined };
+
+/** The line about answers that go with Approve, and under it the questions the agent wrote past the ones carried. */
+export function AnswersGo(props: AnswersGoProps) {
+  const leftOut = leftOutQuestions(props.item);
+  return (
+    <>
+      <AnswersGoLine {...props} />
+      {leftOut !== undefined && <p className="needs-you-why">{leftOut}</p>}
+    </>
+  );
+}
+
+function AnswersGoLine({ item, agent = "the agent", onReview }: AnswersGoProps) {
   const answers = useKeptAnswers(item.decision === undefined ? undefined : questionKey(item));
   const doubts = doubtChanges(item, answers);
   if (doubts > 0) {

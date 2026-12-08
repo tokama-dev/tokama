@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { NoteRecord, StoredItem, WorkflowRecord } from "../../kernel/schemas/index.js";
+import { MAX_YOUR_NOTES_TOTAL_CHARS, NOTE_LEFT_OUT, type NoteRecord, type StoredItem, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import { noteLinesFor, NOTES_RULE, REVIEWER_NOTES_RULE, saidOf } from "./headline.js";
 import { approvesWithNote, givenNotes, noteFacts, noteRecords, notesBlock, stepGetsNotes } from "./notes.js";
 import { parseHeadline } from "./summary.js";
@@ -31,13 +31,41 @@ describe("noteRecords sizes", () => {
     expect(changes[0]?.text).toHaveLength(600);
   });
 
-  it("keeps all notes within one budget, the newest first", () => {
+  it("keeps all notes within one budget, the newest first; a note the budget has no room for is left out whole, marked, and never one stray character", () => {
     const records = noteRecords(itemWith(...Array.from({ length: 5 }, (_, i) => approved(String(i).repeat(2000)))), undefined);
-    // A note past the budget keeps one character (a record's text is never empty).
-    expect(records.reduce((sum, record) => sum + record.text.length, 0)).toBeLessThanOrEqual(6000 + records.length);
-    expect(records.map((record) => record.text.length)).toEqual([1, 1, 2000, 2000, 2000]);
-    expect(records.at(-1)?.text).toHaveLength(2000);
-    expect(records.every((record) => record.text.length >= 1)).toBe(true);
+    expect(records.map((record) => record.text)).toEqual([NOTE_LEFT_OUT, NOTE_LEFT_OUT, "2".repeat(2000), "3".repeat(2000), "4".repeat(2000)]);
+    expect(records.map((record) => record.leftOut)).toEqual([true, true, undefined, undefined, undefined]);
+    expect(records.filter((record) => record.leftOut === true).every((record) => record.answers.length === 0)).toBe(true);
+    expect(records.reduce((sum, record) => sum + record.text.length, 0)).toBeLessThanOrEqual(MAX_YOUR_NOTES_TOTAL_CHARS + 2 * NOTE_LEFT_OUT.length);
+  });
+
+  it("leaves a note out when the budget gives it fewer than 200 characters, and cuts it at exactly 200", () => {
+    // Three whole answers use 5800 of 6000: 200 are left for the older note.
+    const at200 = noteRecords(itemWith(approved("o".repeat(600)), approved("a".repeat(2000)), approved("b".repeat(2000)), approved("c".repeat(1800))), undefined);
+    expect(at200[0]?.text).toHaveLength(200);
+    expect(at200[0]?.text.startsWith("o".repeat(199))).toBe(true);
+    expect(at200[0]?.leftOut).toBeUndefined();
+    // One more character used: 199 are left, so the note is left out whole.
+    const at199 = noteRecords(itemWith(approved("o".repeat(600)), approved("a".repeat(2000)), approved("b".repeat(2000)), approved("c".repeat(1801))), undefined);
+    expect(at199[0]).toMatchObject({ number: 1, text: NOTE_LEFT_OUT, leftOut: true, answers: [] });
+    expect(at199[1]?.text).toHaveLength(2000);
+  });
+
+  it("keeps a note that fits whole even when little of the budget is left, and leaves out one that does not fit", () => {
+    const tooLong = noteRecords(itemWith(approved("o".repeat(50)), approved("a".repeat(2000)), approved("b".repeat(2000)), approved("c".repeat(1990))), undefined);
+    expect(tooLong[0]).toMatchObject({ text: NOTE_LEFT_OUT, leftOut: true });
+    const fits = noteRecords(itemWith(approved("short"), approved("a".repeat(2000)), approved("b".repeat(2000)), approved("c".repeat(1990))), undefined);
+    expect(fits[0]).toMatchObject({ text: "short" });
+    expect(fits[0]?.leftOut).toBeUndefined();
+  });
+
+  it("asks nothing of a left-out note: no author line in the reviewer's block, and no unchecked fact", () => {
+    const records = noteRecords(itemWith(...Array.from({ length: 4 }, (_, i) => approved(String(i).repeat(2000)))), undefined);
+    expect(records[0]?.leftOut).toBe(true);
+    expect(notesBlock(records, true)?.startsWith(`Note 1 (given at plan):\n${NOTE_LEFT_OUT}\n\nNote 2 (given at plan):\n`)).toBe(true);
+    expect(notesBlock(records, true)).not.toContain("wrote no NOTE line for this note");
+    const answered = records.map((entry) => (entry.leftOut === true ? entry : { ...entry, answers: [slot("author", answerOf()), slot("reviewer", answerOf())] }));
+    expect(noteFacts(answered, withReviewer)).toEqual({ notKept: false, unchecked: false });
   });
 });
 
@@ -104,6 +132,7 @@ describe("NOTE lines", () => {
     expect(NOTES_RULE).toContain("kept only when every part is");
     expect(REVIEWER_NOTES_RULE).toContain("is a MUST line and your verdict is VERDICT: changes");
     expect(NOTES_RULE).not.toContain("MUST");
+    expect(NOTES_RULE).toContain(`"${NOTE_LEFT_OUT}" has no text to judge: write no line for it`);
   });
 });
 

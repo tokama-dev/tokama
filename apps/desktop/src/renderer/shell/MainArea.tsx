@@ -7,7 +7,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import type { OnDiskControl } from "../list/ItemList.js";
 import { WorkArea } from "../list/WorkArea.js";
-import { ALL_WORK, finishedIn, inView, stoppedOnDiskIn, summaryOf } from "../model.js";
+import { ALL_WORK, finishedIn, inView, NO_REPO_WORD, stoppedOnDiskIn, summaryOf } from "../model.js";
 import type { AgentTarget } from "../settings/describe.js";
 import type { Layout, ViewState } from "../useViewState.js";
 import { ConnectionFailure, EngineChip, startingWords, UpdatingEngine } from "./ConnectionStatus.js";
@@ -114,7 +114,7 @@ export function MainArea(props: MainAreaProps) {
               </li>
               <li className="crumb-here" aria-current="page">
                 {view.kind === "workflow" ? <WorkflowIcon icon={workflow?.icon} color={workflow?.color} size={13} /> : <RepoIcon size={13} />}
-                <h1 className={view.kind === "repo" ? "ellipsis mono" : "ellipsis"}>{workflow?.name ?? view.id}</h1>
+                <h1 className={view.kind === "repo" ? "ellipsis mono" : "ellipsis"}>{workflow?.name ?? (view.kind === "norepo" ? NO_REPO_WORD : view.id)}</h1>
               </li>
             </ol>
           </nav>

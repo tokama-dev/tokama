@@ -22,7 +22,7 @@ export type SectionName = (typeof SECTIONS)[number];
 export const STATUS_FILTERS = ["active", "needs", "done", "failed", "all"] as const;
 export const RANGES = ["today", "7d", "30d", "all"] as const;
 
-export type LastView = { readonly kind: "all" } | { readonly kind: "workflow" | "repo"; readonly id: string };
+export type LastView = { readonly kind: "all" | "norepo" } | { readonly kind: "workflow" | "repo"; readonly id: string };
 export interface LastFilter {
   readonly status: (typeof STATUS_FILTERS)[number];
   readonly range: (typeof RANGES)[number];
@@ -188,6 +188,7 @@ function bounds(value: unknown): WindowBounds | undefined {
 
 function lastView(value: unknown): LastView {
   if (!isRecord(value)) return DEFAULT_DESKTOP_STATE.lastView;
+  if (value["kind"] === "norepo") return { kind: "norepo" };
   if (value["kind"] === "workflow" || value["kind"] === "repo") {
     const id = value["id"];
     if (typeof id === "string" && id !== "" && id.length <= MAX_TEXT) return { kind: value["kind"], id };

@@ -264,6 +264,8 @@ export {
   DEFAULT_WORKTREE_FOLDER,
   formatProblem,
   loadRepos,
+  loadRemovedRepos,
+  type RemovedRepo,
   removeRepo,
   initRepo,
   makeFirstCommit,

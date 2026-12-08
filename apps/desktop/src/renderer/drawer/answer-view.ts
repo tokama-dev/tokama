@@ -3,6 +3,7 @@
 // card and the full view's bar carries this count. Pure functions over the item the engine sent.
 import type { ItemRecord, PlanSummary } from "@tokama/core";
 import { leadingPlan } from "../../shared/plan-summary.js";
+import { moreQuestionsLine } from "./question-view.js";
 
 /** The choices of a plan that the agent said it was unsure about. */
 export const unsureCount = (plan: PlanSummary): number => plan.choices.filter((choice) => choice.unsure === true).length;
@@ -30,4 +31,12 @@ export function openQuestions(item: Pick<ItemRecord, "state" | "decision" | "ste
   const asked = item.steps[decision.stepIndex]?.attempts?.at(-1)?.said?.asks?.questions.length ?? 0;
   const plan = waitingPlan(item);
   return asked + (plan === undefined ? 0 : unsureCount(plan));
+}
+
+/** "N more questions were left out" for a plan or commit approval whose agent wrote more ASK lines than were carried; undefined when none were left out. */
+export function leftOutQuestions(item: Pick<ItemRecord, "state" | "decision" | "steps">): string | undefined {
+  const decision = item.decision;
+  if (item.state !== "needs_you" || decision?.kind !== "plan_approval" || decision.proposes === "no_change") return undefined;
+  const left = item.steps[decision.stepIndex]?.attempts?.at(-1)?.said?.asks?.moreQuestions ?? 0;
+  return left > 0 ? moreQuestionsLine(left) : undefined;
 }

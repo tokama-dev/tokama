@@ -91,7 +91,7 @@ import {
   workHeadline,
 } from "../../kernel/schemas/index.js";
 import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
-import type { Agent, Repo } from "../config/index.js";
+import type { Agent, RemovedRepo, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
 import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitHashes, sharedGitSettings, summarizeChange } from "../integrity/index.js";
 import { countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
@@ -172,6 +172,8 @@ export interface RunLoopDeps {
   /** The boot time for process records, and the leftover kills of restart recovery. */
   readonly processes: ProcessTable;
   readonly repo: (id: RepoId) => Repo | undefined;
+  /** A repo removed from Tokama, as it was then: Discard still removes its items' worktrees. */
+  readonly removedRepo?: (id: RepoId) => RemovedRepo | undefined;
   /**
    * Where the work folders of items with no repo are made: the Tokama home folder with `-scratch`
    * added, beside it, because agents may not read or edit inside the home folder. Absent: an item
@@ -551,6 +553,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     ...(deps.repoLocalOnly !== undefined && { repoLocalOnly: deps.repoLocalOnly }),
     runner: deps.runner,
     repo: deps.repo,
+    ...(deps.removedRepo !== undefined && { removedRepo: deps.removedRepo }),
     ...(deps.scratchRoot !== undefined && { scratchRoot: deps.scratchRoot }),
     ...(deps.log !== undefined && { log: deps.log }),
     ...(deps.ghCommand !== undefined && { ghCommand: deps.ghCommand }),
@@ -2267,7 +2270,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * line, per model, so the rule text can be tuned.
    */
   const answeredNotes = async (ctx: Context, item: StoredItem, step: WorkflowStepDef, parsed: ParsedHeadline | undefined, given: ReturnType<typeof noteRecords>, reviewed: string | undefined): Promise<NoteAnswer[]> => {
-    const { answers, ignored } = noteLinesFor(parsed, given.map((note) => note.number));
+    // A note that was left out has no line to answer; a line that names one counts as ignored.
+    const asked = given.filter((note) => note.leftOut !== true);
+    const { answers, ignored } = noteLinesFor(parsed, asked.map((note) => note.number));
     const worktree = worktreeOf(ctx);
     let tree = reviewed;
     let plan = false;
@@ -2281,7 +2286,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     const agent = deps.agent(ctx.repo, step.agentId, ctx.workflow);
     const model = agent !== undefined && "model" in agent ? agent.model : "unknown";
-    deps.log?.(`item ${item.id}: note lines of step ${step.id} (${model}): ${answers.length} of ${given.length} notes answered${ignored > 0 ? `, ${ignored} lines named no note` : ""}`);
+    deps.log?.(`item ${item.id}: note lines of step ${step.id} (${model}): ${answers.length} of ${asked.length} notes answered${ignored > 0 ? `, ${ignored} lines named no note` : ""}`);
     if (worktree === undefined || tree === undefined) return answers.map((answer) => (answer.where === undefined ? answer : { ...answer, place: "not_found" as const }));
     return placeNotes(git, worktree.path, worktree.baseCommit, tree, answers, plan);
   };

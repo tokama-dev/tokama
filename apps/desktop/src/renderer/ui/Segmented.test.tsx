@@ -85,6 +85,17 @@ describe("Segmented", () => {
     expect(document.activeElement).toBe(radios()[2]);
   });
 
+  it("with nothing chosen, Tab reaches the first option and the first arrow chooses it", () => {
+    const onChange = vi.fn();
+    const loose: readonly { readonly value: string; readonly label: string }[] = OPTIONS;
+    act(() => root.render(<Segmented options={loose} value="" onChange={onChange} label="Pick a letter" />));
+    expect(radios().map((radio) => [radio.tabIndex, radio.getAttribute("aria-checked")])).toEqual([[0, "false"], [-1, "false"], [-1, "false"]]);
+    key("ArrowRight");
+    expect(onChange).toHaveBeenLastCalledWith("a");
+    key("ArrowLeft");
+    expect(onChange).toHaveBeenLastCalledWith("a");
+  });
+
   it("ignores other keys", () => {
     changes.mockClear();
     act(() => root.render(<Harness />));

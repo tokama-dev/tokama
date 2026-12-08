@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DesktopState } from "../../shared/desktop-state.js";
 import { App } from "../App.js";
 import { CONNECTED, fakeBridge, SETUP_DONE } from "../testing/bridge.js";
-import { NOW } from "../testing/sample.js";
+import { NOW, setup } from "../testing/sample.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -268,5 +268,21 @@ describe("remembered view", () => {
     const fake = await mount({ lastView: { kind: "repo", id: "removed-repo" } });
     expect($("main h1")?.textContent).toBe("All work");
     expect(fake.saveLayout).toHaveBeenCalledWith(expect.objectContaining({ lastView: { kind: "all" } }));
+  });
+
+  it("falls back to All work when the remembered view is No repo and no workflow can run with no repo", async () => {
+    const fake = await mount({ lastView: { kind: "norepo" } });
+    expect($("main h1")?.textContent).toBe("All work");
+    expect(fake.saveLayout).toHaveBeenCalledWith(expect.objectContaining({ lastView: { kind: "all" } }));
+  });
+
+  it("keeps No repo as the remembered view when a workflow can run with no repo, and the sidebar offers it", async () => {
+    const optional = { ...setup.workflows[0]!, id: "builtin/investigate-incident", name: "Investigate incident", start: { needs: ["text"], askBeforeCloud: false, repoOptional: true } };
+    const withOptional = { ...setup, workflows: [optional, ...setup.workflows] };
+    const desktopState = { ...SETUP_DONE, lastView: { kind: "norepo" } } as const;
+    const fake = fakeBridge(CONNECTED, { desktopState, reply: (q) => (q.type === "setup" ? { ok: true, data: withOptional } : undefined) });
+    await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={NOW} initial={desktopState} />));
+    expect($("main h1")?.textContent).toBe("No repo");
+    expect($$(".sb-row").some((el) => el.textContent?.includes("No repo"))).toBe(true);
   });
 });

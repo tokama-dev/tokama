@@ -1,7 +1,7 @@
 // What New work needs before it can start, and the small texts it derives from a workflow.
 // The workflow's `start.needs` says whether Start asks for a repo; for now an item runs in exactly
 // one, and always starts from a description. Pure functions of the setup and the form, so the rules are testable without the screen.
-import type { AgentSummary, AiCliId, AiCliState, ConnectionSummary, ItemKind, RepoSummary, WorkflowStep, WorkflowSummary } from "@tokama/core";
+import type { AgentSummary, AiCliId, AiCliState, InputDef, ItemKind, RepoSummary, WorkflowStep, WorkflowSummary } from "@tokama/core";
 import { backendOf } from "../brand/backends/index.js";
 import { mayWords } from "../agent/agent-info.js";
 import { stepAgent } from "../drawer/describe.js";
@@ -37,6 +37,35 @@ export function missing(form: Form): string | undefined {
 /** Whether the workflow needs a repo. */
 export const needsRepo = (workflow: Pick<WorkflowSummary, "start"> | undefined): boolean =>
   workflow !== undefined && (workflow.start.needs.includes("repo") || workflow.start.needs.includes("repos"));
+
+/**
+ * What the Repo row says. `picker`: the workflow works in a repo (or the setup does not say otherwise). `none`: it uses no
+ * repo. `optional`: it reads a repo when given one and needs none.
+ */
+export function repoMode(workflow: Pick<WorkflowSummary, "start"> | undefined): "picker" | "none" | "optional" {
+  if (workflow === undefined || needsRepo(workflow) || workflow.start.repoOptional !== true) return "picker";
+  return workflow.start.readsRepos === true ? "optional" : "none";
+}
+
+/** The workflow's inputs that are required and still empty, in the workflow's order. */
+export const missingInputs = (workflow: Pick<WorkflowSummary, "inputs"> | undefined, values: Readonly<Record<string, string>>): readonly InputDef[] =>
+  (workflow?.inputs ?? []).filter((input) => input.required && (values[input.id] ?? "").trim() === "");
+
+/** "Environment is required", or "Fill in Environment and Ticket id" for several. */
+export function inputsReason(missingOnes: readonly Pick<InputDef, "label">[]): string | undefined {
+  const [first, second] = missingOnes;
+  if (first === undefined) return undefined;
+  return second === undefined ? `${first.label} is required` : `Fill in ${new Intl.ListFormat("en").format(missingOnes.map((input) => input.label))}`;
+}
+
+/** The inputs that go with `start_item`: each one given, by id; a value of only spaces counts as not given. */
+export function inputsToSend(workflow: Pick<WorkflowSummary, "inputs"> | undefined, values: Readonly<Record<string, string>>): Record<string, string> | undefined {
+  const given = (workflow?.inputs ?? []).flatMap((input) => {
+    const value = values[input.id] ?? "";
+    return value.trim() === "" ? [] : [[input.id, value] as const];
+  });
+  return given.length === 0 ? undefined : Object.fromEntries(given);
+}
 
 /** The repos a workflow can run on: a repo's own workflow runs only in that repo; a built-in in any. */
 export function reposFor(workflow: Pick<WorkflowSummary, "id"> | undefined, repos: readonly RepoSummary[]): readonly RepoSummary[] {
@@ -148,11 +177,6 @@ export function toolProblems(workflow: Pick<WorkflowSummary, "steps">): ToolProb
     const sentences = group.sentences.size > 0 ? [...group.sentences] : [runsOnSentence(group.names, group.cliId, group.state)];
     return sentences.map((text) => ({ text, cliId: group.cliId, state: group.state, agents: group.targets, names: group.names }));
   });
-}
-
-/** The workflow's connections as "App Insights · prod (query)", each by the name the setup gives it. */
-export function usesOf(workflow: WorkflowSummary, connections: readonly ConnectionSummary[]): string[] {
-  return workflow.connections.map((use) => `${connections.find((connection) => connection.id === use.connectionId)?.name ?? use.connectionId} (${use.access})`);
 }
 
 /** The built-in workflow for repos without checks: the engineer approves the diff instead. */

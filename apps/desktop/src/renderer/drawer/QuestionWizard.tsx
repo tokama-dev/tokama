@@ -73,6 +73,8 @@ export interface QuestionWizardProps {
   /** The change a Builder's doubts are about: its flags are shown beside "Commit as it is". */
   readonly change?: ItemRecord["change"] | undefined;
   readonly busy: boolean;
+  /** "N more questions were left out" of a plan or commit approval; the last screen shows it. */
+  readonly leftOut?: string | undefined;
   /** Approve: with the changed answers as a note, or none. */
   readonly onBuild: (note: string | undefined) => void;
   /** Request changes with the answers: the agent plans again. */
@@ -98,7 +100,7 @@ const elseWords = (shown: Answer | undefined): string | undefined => (shown?.kin
 /** Whether the option at `place` is on in the answer. */
 const isOn = (shown: Answer | undefined, place: number): boolean => (shown?.kind === "option" ? shown.index === place : shown?.kind === "multi" && shown.indexes.includes(place));
 
-export function QuestionWizard({ wizard, questions, agent, then, plan, mode, change, busy, onBuild, onSendBack, onReply }: QuestionWizardProps) {
+export function QuestionWizard({ wizard, questions, agent, then, plan, mode, change, busy, leftOut, onBuild, onSendBack, onReply }: QuestionWizardProps) {
   const root = useRef<HTMLElement>(null);
   const total = questions.length;
   const at = Math.min(wizard.at, total);
@@ -231,6 +233,7 @@ export function QuestionWizard({ wizard, questions, agent, then, plan, mode, cha
           mode={mode}
           change={change}
           busy={busy}
+          leftOut={leftOut}
           buildNote={buildNote}
           sendBackNote={sendBackNote}
           onBuild={build}
@@ -405,6 +408,7 @@ interface ReviewScreenProps {
   readonly then: QuestionWizardProps["then"];
   readonly plan: PlanSummary | undefined;
   readonly busy: boolean;
+  readonly leftOut: string | undefined;
   readonly mode: WizardMode;
   readonly change?: ItemRecord["change"] | undefined;
   readonly buildNote: ReturnType<typeof answersNote>;
@@ -414,7 +418,7 @@ interface ReviewScreenProps {
   readonly onBack: () => void;
 }
 
-function ReviewScreen({ wizard, questions, agent, then, plan, mode, change, busy, buildNote, sendBackNote, onBuild, onSendBack, onBack }: ReviewScreenProps) {
+function ReviewScreen({ wizard, questions, agent, then, plan, mode, change, busy, leftOut, buildNote, sendBackNote, onBuild, onSendBack, onBack }: ReviewScreenProps) {
   const changed = questions.filter((q) => isChange(q, wizard.answers.get(q.key))).length;
   const asking = mode === "reply";
   const planning = mode === "plan";
@@ -463,6 +467,7 @@ function ReviewScreen({ wizard, questions, agent, then, plan, mode, change, busy
           );
         })}
       </ol>
+      {leftOut !== undefined && <p className="muted">{leftOut}</p>}
       {mode === "doubts" ? (
         // A commit: no box that says "no risk listed". The flags of the change are here, and Later brings back the bar with the diff and the checks.
         <>

@@ -6,7 +6,7 @@ import type { BoardCount, ItemRecord, Setup } from "@tokama/core";
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useId, useRef } from "react";
 import type { ConnectionState } from "../../shared/bridge.js";
 import { RepoMenu } from "../repos/RepoMenu.js";
-import { ALL_WORK, type Badge, badgesOf, inView, needsYouCount, runningCount, sameView, type View, viewKey } from "../model.js";
+import { ALL_WORK, type Badge, badgesOf, inView, NO_REPO, NO_REPO_WORD, needsYouCount, runningCount, sameView, type View, viewKey } from "../model.js";
 import type { Section } from "../useViewState.js";
 import { EngineHealth, StaleEngineNote } from "./ConnectionStatus.js";
 import { pickChip, type SidebarChipCandidate } from "./sidebar-chip.js";
@@ -73,6 +73,8 @@ export function Sidebar(props: SidebarProps) {
   const { id, connection, setup, items, counts, stale, now, view, onSelectView, collapsed, onToggleSection, onNewWork, onStartIn, onAddRepo, onEditRepo, onRemoveRepo, chips = [], foot } = props;
   const workflows = (setup?.workflows ?? []).map((workflow) => ({ view: { kind: "workflow", id: workflow.id } as const, name: workflow.name, icon: <WorkflowIcon icon={workflow.icon} color={workflow.color} /> }));
   const repos = (setup?.repos ?? []).map((repo) => ({ view: { kind: "repo", id: repo.id } as const, name: repo.id, removable: repo.sample !== true }));
+  // "No repo" is a way to filter only where it can hold something: a workflow that may run with no repo.
+  const showNoRepo = setup?.workflows.some((workflow) => workflow.start.repoOptional === true) ?? false;
   // A removed repo's row takes the focus with it: "+ Add repo" gets it instead of the page.
   const addRepo = useRef<HTMLButtonElement>(null);
   const repoCount = repos.length;
@@ -128,6 +130,9 @@ export function Sidebar(props: SidebarProps) {
       {!collapsed.has("repos") && (
         <>
           {repos.map((entry) => row(entry, <RepoIcon />, TEXT.quickTask(entry.name), true, entry.removable && <RepoMenu name={entry.name} waiting={needsYouCount(items.filter((item) => inView(item, entry.view)))} onEdit={() => onEditRepo(entry.view.id)} onRemove={() => onRemoveRepo(entry.view.id)} />))}
+          {showNoRepo && (
+            <Row name={NO_REPO_WORD} icon={<RepoIcon />} badges={badges((item) => inView(item, NO_REPO))} selected={sameView(view, NO_REPO)} onSelect={() => onSelectView(sameView(view, NO_REPO) ? ALL_WORK : NO_REPO)} />
+          )}
           {setup !== undefined && repos.length === 0 && <p className="sb-empty">{TEXT.noRepos}</p>}
           <Button variant="plain" ref={addRepo} className="sb-add" onClick={onAddRepo}>
             {TEXT.addRepo}

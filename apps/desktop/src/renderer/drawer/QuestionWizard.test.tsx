@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuestionWizard } from "./QuestionWizard.js";
-import { questionKey } from "./answer-view.js";
+import { leftOutQuestions, questionKey } from "./answer-view.js";
 import { approveNote, dropAnswers, pruneAnswers, useWizard, wizardQuestions } from "./wizard.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -83,7 +83,7 @@ function setup(item: ItemRecord, decided: PlanSummary | "none" = PLAN, busy = fa
     current = wizard;
     // Open on first render, as the full view does.
     if (!wizard.open) wizard.show(0);
-    return <QuestionWizard wizard={{ ...wizard, later: () => { handlers.later(); wizard.later(); } }} questions={questions} agent="Architect" then={{ step: "Build", agent: "Builder" }} plan={plan} mode={item.decision!.kind === "agent_question" ? "reply" : item.decision!.hasDiff === true ? "doubts" : "plan"} busy={busy} onBuild={handlers.onBuild} onSendBack={handlers.onSendBack} onReply={handlers.onReply} />;
+    return <QuestionWizard wizard={{ ...wizard, later: () => { handlers.later(); wizard.later(); } }} questions={questions} agent="Architect" then={{ step: "Build", agent: "Builder" }} plan={plan} mode={item.decision!.kind === "agent_question" ? "reply" : item.decision!.hasDiff === true ? "doubts" : "plan"} busy={busy} leftOut={leftOutQuestions(item)} onBuild={handlers.onBuild} onSendBack={handlers.onSendBack} onReply={handlers.onReply} />;
   }
   return { handlers, show: () => act(async () => root.render(<Harness />)) };
 }
@@ -169,6 +169,25 @@ describe("the question wizard", () => {
     expect(button(/^Build with these/)).toBeDefined();
     expect(text(".wz-hint")).toBe("Builder gets the plan and these 1 answer. Nothing is planned again.");
     expect(handlers.onBuild).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a plan approval", false],
+    ["a commit approval", true],
+  ])("the last screen of %s with seven ASK lines says one question was left out", async (_name, diff) => {
+    const six = Array.from({ length: 6 }, (_, at) => ({ title: `Question ${at + 1}?`, type: "pick" as const, options: ["yes", "no"], picks: [0] }));
+    const item = planWith(six, diff);
+    (item.steps[0]!.attempts![0]!.said as unknown as { asks: { moreQuestions: number } }).asks.moreQuestions = 1;
+    await setup(item).show();
+    for (let at = 0; at < 6; at++) await click(button(/^Skip/));
+    expect(text(".wz-count")).toBe("Your answers · 6");
+    expect(text(".muted")).toBe("1 more question was left out");
+  });
+
+  it("the last screen says nothing about left-out questions when none were left out", async () => {
+    await setup(planWith([{ title: "Which?", type: "pick", options: ["yes"], picks: [0] }])).show();
+    await click(button(/^Skip/));
+    expect($(".muted")).toBeNull();
   });
 
   it("keys from outside the wizard are not its keys: Enter in another field never approves, and Escape stays with that field", async () => {
