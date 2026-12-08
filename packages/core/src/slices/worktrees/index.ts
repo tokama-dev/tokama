@@ -8,6 +8,7 @@ export { changedFileCount, checkReadCopy, createReadCopy, readCopyPath, removeIt
 export {
   checkWorktreeFolder,
   createWorktree,
+  discardRemovedWorktree,
   discardWorktree,
   findItemWorktree,
   itemBranch,
@@ -17,6 +18,7 @@ export {
   shortItemId,
   worktreePath,
   type ItemWorktree,
+  type RemovedWorktreeRepo,
   type WorktreeError,
   type WorktreeErrorReason,
   type WorktreeRepo,

@@ -283,13 +283,56 @@ export async function removeWorktree(
  * The worktree is found by its folder or its branch, so one whose branch an agent switched is
  * removed too.
  */
-export async function discardWorktree(git: Git, repoPath: string, worktree: ItemWorktree): Promise<Result<void, WorktreeError>> {
+export async function discardWorktree(git: Git, repoPath: string, worktree: ItemWorktree, options: { readonly within?: string } = {}): Promise<Result<void, WorktreeError>> {
   const entries = await entriesFor(git, repoPath, worktreePath(repoPath, worktree), worktree.branch);
   if (!entries.ok) return entries;
+  if (options.within !== undefined) {
+    // With `within`, nothing outside that folder is removed: a worktree of the item's branch that stands elsewhere is the engineer's.
+    const root = await real(options.within);
+    for (const entry of entries.value) {
+      if (!(await real(entry.path)).startsWith(`${root}${sep}`)) return err({ reason: "remove", message: `a worktree of ${worktree.branch} stands outside the worktree folder, so nothing was removed` });
+    }
+  }
   const removed = await removeEntries(git, repoPath, entries.value, true);
   if (!removed.ok) return removed;
   const exists = await git.revParse(repoPath, `refs/heads/${worktree.branch}`);
   if (!exists.ok) return ok(undefined);
   const deleted = await git.branchDelete(repoPath, worktree.branch);
   return deleted.ok ? ok(undefined) : fail("branch-delete", deleted.error);
+}
+
+/** A repo that was removed from Tokama: where it was, and what it held then. */
+export interface RemovedWorktreeRepo {
+  readonly path: string;
+  /** Relative to the repo. */
+  readonly worktreeFolder: string;
+  /** The repo's git common dir then; absent when git could not read the folder. */
+  readonly gitDir?: string;
+}
+
+/**
+ * `discardWorktree` for an item of a repo that was removed from Tokama. Git and the files are
+ * touched only when the folder still holds the repo it held then (same git common dir), the item's
+ * folder is inside the repo's worktree folder with no link on the way, and every worktree to
+ * remove stands inside that folder. A repo folder that is gone took its worktrees with it: done.
+ * Any other folder is refused with nothing removed.
+ */
+export async function discardRemovedWorktree(git: Git, repo: RemovedWorktreeRepo, worktree: ItemWorktree): Promise<Result<void, WorktreeError>> {
+  const root = normalizeFolder(repo.worktreeFolder);
+  if (!worktree.folder.startsWith(`${root}/`) || worktree.folder.split("/").includes("..")) {
+    return err({ reason: "folder", message: `the item's worktree is not inside the repo's worktree folder ${root}` });
+  }
+  try {
+    await lstat(repo.path);
+  } catch (error) {
+    return hasCode(error, "ENOENT") ? ok(undefined) : fail("folder", error as Error);
+  }
+  const dirs = await git.gitDirs(repo.path);
+  if (!dirs.ok) return err({ reason: "remove", message: "the repo's folder is not a git repo now, so nothing was removed" });
+  if (repo.gitDir === undefined || (await real(dirs.value.commonDir)) !== repo.gitDir) {
+    return err({ reason: "remove", message: "the repo's folder does not hold the repo that was removed, so nothing was removed" });
+  }
+  const folder = await checkWorktreeFolder({ path: repo.path, baseBranch: "", worktreeFolder: root }, { create: false });
+  if (!folder.ok) return folder;
+  return discardWorktree(git, repo.path, worktree, { within: folder.value });
 }
