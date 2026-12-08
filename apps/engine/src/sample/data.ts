@@ -1254,7 +1254,7 @@ function rawItems(now: number): RawItem[] {
               maxAttempts: 3,
               attempts: [
                 { attempt: 1, result: "passed", checks: [], said: SAID_PLAN_FIRST },
-                { attempt: 2, result: "passed", checks: [], said: { ...SAID_PLAN, notes: [PLAN_NOTE_ANSWER] } },
+                { attempt: 2, result: "passed", why: "your_note", checks: [], said: { ...SAID_PLAN, notes: [PLAN_NOTE_ANSWER] } },
               ],
             }
           : step,
@@ -1765,6 +1765,16 @@ const SAID_INCIDENT = {
     moreEvidence: 0,
     checks: { checked: 2, again: 1, earlier: 0, not: 0 },
     next: "Put the retries back to 3 and watch the error rate for 15 minutes.",
+  },
+};
+
+/** The start inputs of the sample items that were started with some, by item (see the inputs of Investigate incident). */
+export const sampleInputs: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  [ITEM_IDS.findingsReady]: {
+    environment: "prod",
+    ticket: "NW-1042",
+    // The alert with the log lines pasted under it: longer than a reply carries, so the item shows a cut value.
+    alert: `orders-api returns 502 on POST /payments for card orders.\nFirst seen 14:04, after the 14:02 deploy.\n\nerror rate: 31% (normal: under 1%)\n\n${Array.from({ length: 300 }, (_, i) => `14:${String(4 + Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")} ERROR payments-client request ${1000 + i} to payments.internal timed out after 3000 ms (retry 3 of 3)`).join("\n")}`,
   },
 };
 

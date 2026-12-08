@@ -3,6 +3,7 @@
 // words: nothing here rewrites them, except the spaces around a one-line value.
 import { z } from "zod";
 import { err, ok, type Result } from "../result/index.js";
+import { cutText } from "../text/index.js";
 import { InputIdSchema } from "./ids.js";
 
 export const INPUT_TYPES = ["text", "line", "choice"] as const;
@@ -106,4 +107,43 @@ export function checkStartInputs(declared: readonly Pick<InputDef, "id" | "label
     kept[input.id] = value;
   }
   return ok(Object.keys(kept).length === 0 ? undefined : (kept as InputValues));
+}
+
+/**
+ * The most UTF-16 units of one value that a reply carries. Ten values (`MAX_INPUTS`) of this length
+ * stay under the 1 MiB message limit even when every unit is a control character, which JSON
+ * writes as six bytes.
+ */
+export const MAX_INPUT_REPLY_CHARS = 16_000;
+
+/** One input an item was started with, as the reply to `item_inputs` carries it. */
+export const StartInputSchema = z.strictObject({
+  id: InputIdSchema,
+  label: InputLabelSchema,
+  type: InputTypeSchema,
+  /** The value as given, or its start (ending in `…`) when it is longer than `MAX_INPUT_REPLY_CHARS`. Absent: the input was not given. */
+  value: z.string().min(1).max(MAX_INPUT_REPLY_CHARS).optional(),
+  /** The length of the stored value in UTF-16 units, so a cut value can say how much is missing. Absent with `value`. */
+  chars: z.int().min(1).max(MAX_TEXT_BYTES).optional(),
+  /** The value given was longer than the reply carries; false when the input was not given. */
+  truncated: z.boolean(),
+});
+
+export const StartInputsSchema = z.strictObject({ inputs: z.array(StartInputSchema).max(MAX_INPUTS) });
+
+export type StartInputs = z.output<typeof StartInputsSchema>;
+
+/**
+ * The reply to `item_inputs`: one entry for each input the workflow declares (the item's own copy,
+ * as it was at Start), in declared order, with its label and type. A value is cut when long; an
+ * input that was not given has no `value`. A value whose id the workflow does not declare is left
+ * out (an item keeps the workflow as it was at Start, so this does not happen).
+ */
+export function startInputsReply(declared: readonly Pick<InputDef, "id" | "label" | "type">[], values: InputValues | undefined): StartInputs {
+  const inputs = declared.map(({ id, label, type }) => {
+    const value = values !== undefined && Object.hasOwn(values, id) ? values[id] : undefined;
+    if (value === undefined) return { id, label, type, truncated: false };
+    return { id, label, type, value: cutText(value, MAX_INPUT_REPLY_CHARS), chars: value.length, truncated: value.length > MAX_INPUT_REPLY_CHARS };
+  });
+  return { inputs };
 }

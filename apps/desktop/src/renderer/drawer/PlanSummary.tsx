@@ -57,6 +57,7 @@ const TEXT = {
   was: (answer: string) => `was: ${answer}`,
   unsure: "Unsure",
   changed: "changed",
+  answered: "your answer",
   new: "new",
   notSaid: "– not said",
   none: "none",
@@ -85,6 +86,10 @@ export interface RowEdit {
   readonly onOpen: (id: number) => void;
   readonly onUndo: (id: number) => void;
   readonly onText: (id: number, text: string) => void;
+  /** Where the full view has a wizard: "Change…" on a choice the agent is unsure about opens its question, not an inline edit. */
+  readonly onAsk?: ((id: number) => void) | undefined;
+  /** What you answered in the wizard, by choice: the row says so. */
+  readonly answers?: ReadonlyMap<number, string> | undefined;
 }
 
 export interface PlanPartsProps {
@@ -211,7 +216,8 @@ function DecideChoices({ view, agent, edit, afterNote }: { readonly view: PlanVi
   const sure = view.choices.filter((row) => row.choice.unsure !== true);
   const changed = sure.filter((row) => row.mark !== undefined);
   const rest = sure.filter((row) => row.mark === undefined);
-  const editing = rest.filter((row) => edit?.open.has(row.id) === true).length;
+  // A row that is open but has no words yet changes nothing: it is not counted.
+  const editing = rest.filter((row) => edit?.open.has(row.id) === true && (edit.edits.get(row.id) ?? "").trim() !== "").length;
   const fresh = changed.filter((row) => row.mark?.kind === "new").length;
   const foldText = TEXT.confident(rest.length, needs.length > 0 || changed.length > 0, changed.length > 0);
   const editedText = editing > 0 ? TEXT.editing(editing) : "";
@@ -240,7 +246,7 @@ function DecideChoices({ view, agent, edit, afterNote }: { readonly view: PlanVi
           </h4>
           <ul className="plan-rows" aria-labelledby={changedId}>
             {changed.map((row) => (
-              <ChoiceItem key={row.id} row={row} edit={edit} fold />
+              <ChoiceItem key={row.id} row={row} edit={edit} />
             ))}
           </ul>
         </div>
@@ -341,6 +347,9 @@ function ChoiceItem({ row, edit, fold }: { readonly row: ChoiceRow; readonly edi
   const whyId = useId();
   const [pinned, setPinned] = useState(false);
   const why = fold === true && choice.means !== undefined;
+  // A choice the agent is unsure about is changed in the wizard where there is one: its answer shows on the row.
+  const asked = choice.unsure === true && edit?.onAsk !== undefined;
+  const answer = asked ? edit?.answers?.get(row.id) : undefined;
   return (
     <li className="plan-row" data-open={opened || undefined}>
       <span className="plan-q">{choice.open ?? ""}</span>
@@ -377,12 +386,17 @@ function ChoiceItem({ row, edit, fold }: { readonly row: ChoiceRow; readonly edi
             )}
             {mark?.kind === "changed" && <span className="plan-muted">{` · ${TEXT.was(mark.was)}`}</span>}
             {mark !== undefined && <Pill className="plan-mark">{mark.kind === "changed" ? TEXT.changed : TEXT.new}</Pill>}
+            {answer !== undefined && (
+              <span className="plan-answered">
+                <Pill className="plan-mark">{TEXT.answered}</Pill> {answer}
+              </span>
+            )}
           </>
         )}
       </span>
       {/* A choice with no first part has nothing to match the next plan by: it cannot be changed here. */}
       {edit !== undefined && choice.open !== undefined && (
-        <Button variant="link" className="plan-change" disabled={edit.busy} aria-label={`${opened ? TEXT.undoRow(label) : TEXT.changeRow(label)}${edit.context === undefined ? "" : ` · ${edit.context}`}`} onClick={() => (opened ? edit.onUndo(row.id) : edit.onOpen(row.id))}>
+        <Button variant="link" className="plan-change" disabled={edit.busy} aria-label={`${opened ? TEXT.undoRow(label) : TEXT.changeRow(label)}${edit.context === undefined ? "" : ` · ${edit.context}`}`} onClick={() => (asked ? edit.onAsk?.(row.id) : opened ? edit.onUndo(row.id) : edit.onOpen(row.id))}>
           {opened ? TEXT.undo : TEXT.change}
         </Button>
       )}
@@ -455,6 +469,8 @@ export interface PlanCardProps {
   readonly onAnswer?: (() => void) | undefined;
   /** The question: "Answer N →" pulses on its first arrival only. */
   readonly pulseKey?: string | undefined;
+  /** This plan was asked for after your Request changes note: the changed choices read "Changed after your note". */
+  readonly afterNote?: boolean | undefined;
   /** The changes kept above the card (the drawer and the full view share one set, so collapsing never hides a change). Without it the card keeps its own. */
   readonly changes?: PlanChanges | undefined;
   /** "Full plan →": the plan's document; without it there is no link. */
@@ -462,6 +478,8 @@ export interface PlanCardProps {
   /** The "Full plan →" button, for the page that returns focus to it when the reader it opened closes. */
   readonly fullRef?: Ref<HTMLButtonElement> | undefined;
   readonly onChoose: (choice: string, note?: string) => void;
+  /** Approve waits: the answers kept for it are too long to send. */
+  readonly approveBlocked?: boolean | undefined;
   /** Between the parts and the buttons. */
   readonly children?: ReactNode;
 }
@@ -472,7 +490,7 @@ export interface PlanCardProps {
  * a change is never lost by approving. The card is keyed by its question, so what you typed goes
  * with the question it was typed for.
  */
-export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, pulseKey, changes: shared, onRead, fullRef, onChoose, children }: PlanCardProps) {
+export function PlanCard({ said, plan, previous, agent, decision, busy, context, run, primary, onAnswer, pulseKey, changes: shared, afterNote, onRead, fullRef, onChoose, approveBlocked, children }: PlanCardProps) {
   const who = agent ?? "The agent";
   // Every carried choice: one the agent is unsure about is never cut from the card.
   const view = planView(plan, previous, { choices: plan.choices.length, risks: CARD_RISKS });
@@ -493,12 +511,12 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
   return (
     <div className="plan-card" ref={root}>
       <PlanHeadline said={said} agent={who} />
-      <PlanParts view={view} agent={who} edit={edit} afterNote={said.notes !== undefined} hideRisks />
+      <PlanParts view={view} agent={who} edit={edit} afterNote={afterNote === true} hideRisks />
       {children}
       {changes.changing ? (
         <PlanChangeForm changes={changes} agent={who} decision={decision} busy={busy} run={run} context={context} onChoose={onChoose} />
       ) : (
-        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} {...(pulseKey !== undefined && { pulseKey })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={changes.openForm} onChoose={onChoose} />
+        <DecisionChoices decision={decision} busy={busy} agent={agent} run={run} {...(context !== undefined && { context })} primary={(primary ?? true) && questions === 0} lead={onAnswer === undefined || questions === 0 ? undefined : <AnswerButton count={questions} {...(context !== undefined && { context })} {...(pulseKey !== undefined && { pulseKey })} onClick={onAnswer} />} risks={<RisksBox view={view} agent={agent} />} extra={link} onRequestChanges={changes.openForm} approveBlocked={approveBlocked} onChoose={onChoose} />
       )}
     </div>
   );

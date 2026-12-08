@@ -257,7 +257,7 @@ export function OutputDoc({ bridge, item, setup, index, attempt, full, onOpenAge
         {plan !== undefined && said !== undefined ? (
           <>
             <PlanHeadline said={said} agent={info.name} />
-            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} decide={waiting} afterNote={said?.notes !== undefined} hideRisks={deciding} {...(deciding && changes !== undefined && { edit: changes.edit })} />
+            <PlanParts view={planView(plan, previousPlan(step.attempts, attempt))} agent={info.name} decide={waiting} afterNote={record?.why === "your_note"} hideRisks={deciding} {...(deciding && changes !== undefined && { edit: changes.edit })} />
             <FullPlan open={textOpen} onToggle={() => setTextOpen((was) => !was)} parts={headings.length} size={text === undefined ? undefined : sizeOf(text)} minutes={said.readMinutes}>
               {output !== undefined && <StepOutput state={output} label={head} />}
             </FullPlan>

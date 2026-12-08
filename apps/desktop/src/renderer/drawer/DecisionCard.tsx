@@ -8,6 +8,7 @@ import { Button } from "../ui/Button.js";
 import { StatusMark } from "../ui/status.js";
 import { planFallback, planIsEmpty, planView, previousPlan } from "../../shared/plan-summary.js";
 import { AnswerButton } from "../ui/AnswerButton.js";
+import { AnswersGo, useAnswersOver } from "./AnswersGo.js";
 import { openQuestions, questionKey, waitingPlan } from "./answer-view.js";
 import { DecisionChoices } from "./DecisionChoices.js";
 import { nextRunLine, runLine, stepAgent } from "./describe.js";
@@ -79,9 +80,13 @@ interface NeedsYouProps {
   readonly onChoose: (decision: Decision, choice: string, note?: string) => void;
   /** The full view's "Answer N →": brings the questions into view. Undefined hides the button. */
   readonly onAnswer?: (() => void) | undefined;
+  /** How many of the open questions the wizard has an answer for: "Answer N →" counts the rest. */
+  readonly answered?: number | undefined;
+  /** Opens the wizard's last screen (the full view), or the full view, where the answers kept for Approve can be read again. */
+  readonly onReview?: (() => void) | undefined;
 }
 
-export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer }: NeedsYouProps) {
+export function NeedsYou({ item, setup, decision, busy, output, full, changedFiles, onRead, onShowDiff, onShowChecks, onEditSetup, onShowChecksTab, onAddChecks, onShowFlag, selectedFlag, onChoose, onAnswer, answered = 0, onReview }: NeedsYouProps) {
   const step = decision === undefined ? undefined : item.steps[decision.stepIndex];
   const agent = step?.agentId === undefined ? undefined : stepAgent(step, setup?.agents ?? []).name;
   // What the agent says of the work you are asked to approve: the latest attempt's headline, never an earlier attempt's.
@@ -101,7 +106,9 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
   // The full view's bar: a plan that wrote its lines leads on the Output tab with its headline, so the bar neither repeats the
   // headline nor lists the risks: they sit in a box beside Approve.
   const barPlan = full ? waitingPlan(item) : undefined;
-  const questions = full && barPlan !== undefined && onAnswer !== undefined ? openQuestions(item) : 0;
+  const questions = full && barPlan !== undefined && onAnswer !== undefined ? Math.max(openQuestions(item) - answered, 0) : 0;
+  // Answers kept for Approve that are too long for one note: Approve waits and the line under it says so.
+  const tooLong = useAnswersOver(item) > 0;
   // The choices changed in the document (the Output tab) are sent from this bar.
   const changes = usePlanChangesContext();
   const planWarning = !full ? undefined : planLines.some((line) => line.word === "not kept") ? ({ status: "warning", text: TEXT.plannerNotKept } as const) : planLines.some((line) => line.word === "did not answer") ? ({ status: "pending", text: TEXT.plannerSilent } as const) : undefined;
@@ -141,8 +148,10 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
             </div>
           )}
           {plan !== undefined && said !== undefined && latest !== undefined ? (
+            <>
             <PlanCard
               key={decision.id}
+              approveBlocked={tooLong}
               {...(changes !== undefined && { changes })}
               said={said}
               plan={plan}
@@ -150,12 +159,15 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               agent={agent}
               decision={decision}
               busy={busy}
+              afterNote={latest.why === "your_note"}
               run={nextRunLine(step)}
               onRead={onRead && (() => onRead(decision.stepIndex))}
               onChoose={(choice, note) => onChoose(decision, choice, note)}
             >
               {planNotes !== undefined && <NotesBlock notes={planNotes} />}
             </PlanCard>
+            <AnswersGo item={item} onReview={onReview} />
+            </>
           ) : (
             <>
               {decision.hasDiff === true && decision.kind === "plan_approval" && decision.proposes !== "no_change" && !full ? (
@@ -204,6 +216,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
               ) : (
                 <DecisionChoices
                   key={decision.id}
+                  approveBlocked={tooLong}
                   decision={decision}
                   busy={busy}
                   agent={agent}
@@ -215,6 +228,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                   onChoose={(choice, note) => onChoose(decision, choice, note)}
                 />
               )}
+              {!changes?.changing && <AnswersGo item={item} onReview={onReview} />}
             </>
           )}
         </>

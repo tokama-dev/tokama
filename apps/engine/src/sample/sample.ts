@@ -38,6 +38,9 @@ import {
   REQUEST_CHANGES_ID,
   type Result,
   type StepOutputResult,
+  type ItemInputsResult,
+  type InputValues,
+  startInputsReply,
   type StepRecord,
   type AttemptChecksResult,
   type ItemActivity,
@@ -56,7 +59,7 @@ import type { MemoryItemStore } from "../store.js";
 import { SampleHelpers } from "./helpers.js";
 import { checksReply, logReply, sampleChecks, sampleLogs, sampleSetups } from "./attempts.js";
 import { sampleLinesReply } from "./lines.js";
-import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, findingsDecision, findingsLine, FOLLOW_UP_ANSWERS, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleOutputs, sampleQuestionItems, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
+import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, findingsDecision, findingsLine, FOLLOW_UP_ANSWERS, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleInputs, sampleItems, sampleOutputs, sampleQuestionItems, sampleSetup, sampleSetupFor, sampleSetupItems } from "./data.js";
 
 /** A sample diff cut to the files one flag counts (all of it with no flag), as the real engine cuts a real change. */
 function cutToFlag<T extends object>(diff: T, flag: FlagKind | undefined): T {
@@ -117,6 +120,9 @@ export class SampleEngine {
   private readonly askBeforeCloud = new Set<string>();
   /** Items whose agent answers a follow-up now: the tick delivers the answer. */
   private readonly following = new Set<string>();
+
+  /** The values of each item's start inputs, by item: the canned ones and those of the items started since. */
+  private readonly inputs = new Map<string, InputValues>(Object.entries(sampleInputs) as [string, InputValues][]);
 
   /** The next action of each moving item's agent, by item. */
   private readonly actions = new Map<string, number>();
@@ -357,6 +363,7 @@ export class SampleEngine {
       cardLine: `queued · ${workflow.steps.length} steps`,
       steps: workflow.steps.map(({ name, stage, agentId, data, uses }) => ({ name, stage, ...(agentId && { agentId }), data, ...(uses && { uses }), state: "pending" })),
     };
+    if (inputs.value !== undefined) this.inputs.set(item.id, inputs.value);
     this.put(item);
     this.live.add(item.id);
     if (command.options?.askBeforeCloud ?? false) this.askBeforeCloud.add(item.id);
@@ -401,7 +408,9 @@ export class SampleEngine {
       this.put({ ...stop(item), cardLine: detail, outcome: { kind: "stopped", detail, at: this.clock.now() }, finish: { worktreeRemoved: true } });
       return ok(null);
     }
-    if (command.note !== undefined && command.note.trim() !== "" && command.choice !== REQUEST_CHANGES_ID) return err({ code: "invalid_request", message: "Only Request changes and a reply take a note." });
+    // The approval of a plan (no diff to review) takes the engineer's answers as a note; it is kept on the item like the engine does.
+    const approvesPlan = command.choice === APPROVE && item.decision.kind === "plan_approval" && item.decision.hasDiff !== true && item.decision.proposes === undefined;
+    if (command.note !== undefined && command.note.trim() !== "" && command.choice !== REQUEST_CHANGES_ID && !approvesPlan) return err({ code: "invalid_request", message: "Only Request changes, a reply and the approval of a plan take a note." });
     if (command.choice === REQUEST_CHANGES_ID) {
       // The step runs again with the note; the tick moves the item on from here.
       const again = this.run(withoutDecision(item), item.decision.stepIndex, "runs again with your note · ");
@@ -421,7 +430,9 @@ export class SampleEngine {
       return ok(null);
     }
     // Approved: the waiting step runs now, and the tick moves the item on from here.
-    this.put(this.run(withoutDecision(item), item.decision.stepIndex, "approved · "));
+    const answers = approvesPlan ? command.note?.trim() : undefined;
+    const approved = this.run(withoutDecision(item), item.decision.stepIndex, "approved · ");
+    this.put(answers === undefined || answers === "" ? approved : { ...approved, notes: [...(approved.notes ?? []), { number: (approved.notes?.length ?? 0) + 1, text: answers, givenAt: item.steps[item.decision.stepIndex]?.name ?? "Plan", source: "answer", answers: [] }] });
     this.live.add(item.id);
     return ok(null);
   }
@@ -573,6 +584,14 @@ export class SampleEngine {
     if (asked === undefined || text === undefined) return err({ code: "not_found", message: asked === undefined ? "The step has not run yet." : `Attempt ${asked.attempt} has no saved output.` });
     // In the sample, the Review steps are the ones with a verdict format.
     return ok({ attempt: asked.attempt, text: withoutHeadlineBlock(text), truncated: false, summary: summarizeOutput(text, item.steps[stepIndex]?.name === "Review") });
+  }
+
+  /** The inputs a sample item was started with: the canned ones of the sample items, and those of the items started here. */
+  itemInputs(itemId: ItemId): Result<ItemInputsResult, CommandError> {
+    const item = this.store.get(itemId);
+    if (!item) return err({ code: "not_found", message: `no item ${itemId}` });
+    const declared = this.setup.workflows.find((workflow) => workflow.id === item.workflowId)?.inputs ?? [];
+    return ok(startInputsReply(declared, this.inputs.get(itemId)));
   }
 
   /** The canned checks of a sample step's attempt; an attempt without them lists none. */

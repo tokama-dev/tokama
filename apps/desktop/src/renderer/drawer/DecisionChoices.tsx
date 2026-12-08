@@ -62,9 +62,11 @@ export interface DecisionChoicesProps {
   readonly risks?: ReactNode;
   /** Request changes calls this instead of opening the card's own note: the plan card has a form of its own. */
   readonly onRequestChanges?: (() => void) | undefined;
+  /** Approve waits: the answers kept for it are too long to send (the line beside the buttons says so). */
+  readonly approveBlocked?: boolean | undefined;
 }
 
-export function DecisionChoices({ decision, busy, onChoose, context, agent, run, extra, danger, primary = true, lead, risks, onRequestChanges }: DecisionChoicesProps) {
+export function DecisionChoices({ decision, busy, onChoose, context, agent, run, extra, danger, primary = true, lead, risks, onRequestChanges, approveBlocked = false }: DecisionChoicesProps) {
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
   const noteId = useId();
@@ -136,7 +138,7 @@ export function DecisionChoices({ decision, busy, onChoose, context, agent, run,
     <Button
       key={choice.id}
       variant={position === 0 && primary ? "primary" : choice.id === danger || (proposes && choice.id === STOP_ID) ? "danger" : "secondary"}
-      disabled={busy}
+      disabled={busy || (approveBlocked && choice.id === APPROVE_ID)}
       aria-label={named(choice.label)}
       onClick={() => {
         if (choice.id !== REQUEST_CHANGES_ID) onChoose(choice.id);

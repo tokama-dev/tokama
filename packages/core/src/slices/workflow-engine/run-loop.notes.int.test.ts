@@ -192,6 +192,58 @@ describe("run loop: the engineer's notes", () => {
     expect(toLocal).toContain("Build it wrote: NOTE: 1 | kept | app.txt:1 | Order 4411 is left out of the total.");
   });
 
+  it("Approve on a plan takes the answers as a note: Plan does not run again, Build gets the note numbered, and the record lists it as an answer given at the plan", SLOW, async () => {
+    const architect = fakeRuntime([says("Plan.\nHEADLINE: A plan.")]);
+    const builder = fakeRuntime([edits(FIXED, built(kept("app.txt:1")))]);
+    const reviewer = fakeRuntime([says(approves(kept("app.txt:1", "The fixed line is the only change.")))]);
+    const loop = engine(builder, { agent: (_repo, agentId) => agents[agentId], runtime: (a) => (a.id === "reviewer" ? reviewer : a.id === "architect" ? architect : builder) });
+    const id = await start(loop, PLAN_BUILD_REVIEW());
+    const asked = openDecision(id)!;
+    const approved = await loop.resolveDecision(id, asked.id, "approve", `  ${NOTE}  `);
+    if (!approved.ok) throw new Error(approved.error.message);
+    await loop.settled(id);
+    expect(item(id).state).toBe("done");
+    expect(architect.calls).toHaveLength(1);
+    expect(item(id).decisions[0]?.resolved).toMatchObject({ choice: "approve", note: NOTE });
+    expect(builder.calls[0]!.request.prompt).toContain(`Note 1 (given at plan):\n${NOTE}`);
+    expect(reviewer.calls[0]!.request.prompt).toContain(`Note 1 (given at plan):\n${NOTE}`);
+    expect(noteRecords(item(id), workflowOf(id))).toMatchObject([{ number: 1, text: NOTE, givenAt: "plan", source: "answer" }]);
+  });
+
+  it("three changed answers with long agent text all reach Build and the reviewer: the note goes whole, not cut at 600", SLOW, async () => {
+    const architect = fakeRuntime([says("Plan.\nHEADLINE: A plan.")]);
+    const builder = fakeRuntime([edits(FIXED, built(kept("app.txt:1")))]);
+    const reviewer = fakeRuntime([says(approves(kept("app.txt:1", "The fixed line is the only change.")))]);
+    const loop = engine(builder, { agent: (_repo, agentId) => agents[agentId], runtime: (a) => (a.id === "reviewer" ? reviewer : a.id === "architect" ? architect : builder) });
+    const id = await start(loop, PLAN_BUILD_REVIEW());
+    const long = (n: number) => `- "${"Open question ".repeat(11)}${n}": the plan picked "${"a long pick ".repeat(12)}". My answer: ${"words ".repeat(20)}ANSWER-${n}`;
+    const note = ["My answers to the questions the plan left open. Build the plan with these answers:", long(1), long(2), long(3)].join("\n");
+    expect(note.length).toBeGreaterThan(900);
+    expect(note.length).toBeLessThanOrEqual(2000);
+    const approved = await loop.resolveDecision(id, openDecision(id)!.id, "approve", note);
+    if (!approved.ok) throw new Error(approved.error.message);
+    await loop.settled(id);
+    for (const prompt of [builder.calls[0]!.request.prompt, reviewer.calls[0]!.request.prompt]) for (const n of [1, 2, 3]) expect(prompt).toContain(`ANSWER-${n}`);
+    expect(noteRecords(item(id), workflowOf(id))[0]?.text).toBe(note);
+  });
+
+  it("Approve on a change that has a diff to review takes no note, and the question stays open", SLOW, async () => {
+    const loop = engine(fakeRuntime([edits({ ...FIXED, "notes.txt": "new\n" })]));
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    const asked = openDecision(id)!;
+    const refused = await loop.resolveDecision(id, asked.id, "approve", NOTE);
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(openDecision(id)?.id).toBe(asked.id);
+  });
+
+  it("Stop takes no note on a plan", SLOW, async () => {
+    const architect = fakeRuntime([says("Plan.\nHEADLINE: A plan.")]);
+    const loop = engine(fakeRuntime([]), { agent: (_repo, agentId) => agents[agentId], runtime: () => architect });
+    const id = await start(loop, PLAN_BUILD_REVIEW());
+    const refused = await loop.resolveDecision(id, openDecision(id)!.id, "stop", NOTE);
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+  });
+
   it("an item without notes asks for no NOTE line and is rated as before", SLOW, async () => {
     const builder = fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed.")]);
     const reviewer = fakeRuntime([says("Fine.\nHEADLINE: Ok.\nVERDICT: approve")]);

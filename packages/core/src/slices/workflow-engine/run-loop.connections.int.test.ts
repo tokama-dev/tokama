@@ -340,9 +340,36 @@ describe("the record of where results went", () => {
     };
     const result = await started(engine(fakeRuntime([first, second]), fake.port, { provider: openai }), flow([{ id: "read", uses: [use("orders-api"), use("logs")] }, { id: "write", agentId: "second", sees: ["read"] }]));
     if (!result.ok) throw new Error(result.error.message);
-    // The first call has its own pairs written when it starts; the second adds the pairs of the other service only when it starts.
-    expect([...atCall[0]!].sort()).toEqual(["logs:Anthropic", "orders-api:Anthropic"]);
-    expect([...atCall[1]!].sort()).toEqual(["logs:Anthropic", "logs:OpenAI", "orders-api:Anthropic", "orders-api:OpenAI"]);
+    // The pairs are written on the CLI's `started` event, so a call has not written the other service's pairs before its own start.
+    expect(atCall[0]).not.toContain("logs:OpenAI");
+    expect(atCall[1]).not.toContain("logs:OpenAI");
+    expect([...fake.sent].sort()).toEqual(["logs:Anthropic", "logs:OpenAI", "orders-api:Anthropic", "orders-api:OpenAI"]);
+  });
+
+  it("writes nothing when the runtime refuses the call before its CLI starts, so first-time stays", SLOW, async () => {
+    const fake = fakePort([logs]);
+    const refusing: FakeRuntime = {
+      calls: [],
+      async *launch() {
+        yield { type: "end", outcome: "failed", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, error: "Another server already has that name.", errorKind: "crash" };
+      },
+    };
+    const result = await started(engine(refusing, fake.port), flow([reads]));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(attemptOf(result.value, 0)).toMatchObject({ result: "run_failed" });
+    expect(fake.sent).toEqual([]);
+    expect(attemptOf(result.value, 0).connections ?? []).toEqual([]);
+  });
+
+  it("refuses at start a connection id too long for a Claude Code server name, and not for another CLI", SLOW, async () => {
+    const long = "c".repeat(56);
+    const fake = fakePort([{ ...logs, id: long }]);
+    const refused = await started(engine(fakeRuntime([says("never")]), fake.port), flow([{ id: "read", uses: [use(long)] }]));
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid_request", message: expect.stringContaining("longer than 55 characters") } });
+    const fits = fakePort([{ ...logs, id: "c".repeat(55) }]);
+    expect((await started(engine(fakeRuntime([says("Read.\nHEADLINE: Read.")]), fits.port), flow([{ id: "read", uses: [use("c".repeat(55))] }]))).ok).toBe(true);
+    const codex = await started(engine(fakeRuntime([says("Read.\nHEADLINE: Read.")]), fake.port), flow([{ id: "read", agentId: "second", uses: [use(long)] }]));
+    expect(codex.ok).toBe(true);
   });
 
   it("writes no pair for a step whose call the switch stops, and none for an item that local-only mode refuses", SLOW, async () => {

@@ -67,9 +67,11 @@ import {
   type Setup,
   type StepOutputResult,
   type StoredItem,
+  type ItemInputsResult,
   blockKindOf,
   parseWorkflowRecord,
   plansWanted,
+  startInputsReply,
   suggestRepo,
   summarizeOutput,
   withoutHeadlineBlock,
@@ -374,6 +376,15 @@ export class RealEngine {
     const { text, truncated, tail } = output.value;
     const shown = workflow?.ok === true && def !== undefined ? withoutHeadlineBlock(text, plansWanted(workflow.value, def), blockKindOf(workflow.value, def)) : withoutHeadlineBlock(text);
     return ok({ attempt: output.value.attempt, text: shown, truncated, summary: summarizeOutput(text, def?.doneWhen === "reviewer approves", tail) });
+  }
+
+  /** The inputs an item was started with, read from its log. The item's own copy of the workflow gives the labels and the order. */
+  itemInputs(itemId: ItemId): Result<ItemInputsResult, CommandError> {
+    const item = this.options.items.get(itemId);
+    if (item === undefined) return fail("not_found", `no item ${itemId}`);
+    const workflow = parseWorkflowRecord(item.workflow.record);
+    if (!workflow.ok) return fail("invalid_state", `The workflow of item ${itemId} cannot be read, so its inputs cannot be shown.`);
+    return ok(startInputsReply(workflow.value.inputs, item.inputs));
   }
 
   /** Each check of a step's attempt with the end of its saved output. */

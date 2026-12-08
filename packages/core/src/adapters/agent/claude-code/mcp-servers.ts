@@ -19,6 +19,11 @@ import { err, ok, type Result } from "../../../kernel/result/index.js";
 import { ToolNameSchema, type SkippedRepoServer } from "../../../kernel/schemas/index.js";
 import { textValuesIn } from "../../../kernel/text/index.js";
 
+// Known limit: while a call runs, a connection's secret is in the call's config file (mode 0600) and, for a
+// stdio server, in the server's environment. The agent's shell runs as the same user, so it can read both.
+// Tokama keeps the secret out of every log, record, prompt and error, not out of the agent's own reach. See
+// issue #796.
+
 /** The CLI's global file is often several MB, one entry for each project the person ever opened. */
 const MAX_GLOBAL_BYTES = 64 * 1024 * 1024;
 const MAX_REPO_FILE_BYTES = 1024 * 1024;

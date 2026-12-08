@@ -62,6 +62,9 @@ export async function connectionsOf(workflow: Pick<WorkflowRecord, "steps">, por
 
 const nameOf = (connections: readonly RunConnection[], id: string): string => connections.find((connection) => connection.id === id)?.name ?? id;
 
+/** Claude Code names a server at most 64 characters; its per-call word (`tk<6 hex>_`) takes 9, so a connection id may have 55. */
+const CLAUDE_CONNECTION_ID_MAX = 55;
+
 /** The sentence that refuses a start, or undefined. The connections are checked in the order the workflow's steps name them. */
 export async function connectionStartProblem(workflow: WorkflowRecord, port: ConnectionsForRuns | undefined, providerOf: ProviderOf): Promise<string | undefined> {
   const named = workflow.steps.filter((step) => step.connections.length > 0);
@@ -74,6 +77,9 @@ export async function connectionStartProblem(workflow: WorkflowRecord, port: Con
     for (const use of step.connections) {
       const connection = connections.find((candidate) => candidate.id === use.connectionId);
       if (connection === undefined) return `${workflow.name} uses the connection '${use.connectionId}', which is not set up on this computer.`;
+      if (providerOf(step)?.cliId === "claude-code" && connection.id.length > CLAUDE_CONNECTION_ID_MAX) {
+        return `The connection id '${connection.id}' is longer than ${CLAUDE_CONNECTION_ID_MAX} characters, and the step '${step.name}' runs on Claude Code, which cannot name a server that long. Add the connection again under a shorter id, or give the step a Codex CLI agent.`;
+      }
       const tools = allowedTools(step.name, use, connection);
       if (!tools.ok) return tools.error;
     }

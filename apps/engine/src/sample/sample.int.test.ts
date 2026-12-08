@@ -1,11 +1,11 @@
 // Fake engine mode, through the real client and socket: the queries, commands and events the
 // desktop app will use.
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
-import { type CommandInput, type EngineEvent, type ItemRecord, itemStage, manualClock, type ManualClock } from "@tokama/core";
+import { type CommandInput, type EngineEvent, type ItemRecord, itemStage, manualClock, type ManualClock, MAX_INPUT_REPLY_CHARS } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
 import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
-import { DECISION_ID, DIFF_DECISION_ID, FINDINGS_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, NOTHING_CHANGED_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
+import { DECISION_ID, DIFF_DECISION_ID, FINDINGS_DECISION_ID, ITEM_IDS, LIMIT_DECISION_ID, NOTHING_CHANGED_DECISION_ID, PLAN_DECISION_ID, QUESTION_DECISION_ID, sampleHistory, SETUP_DECISION_ID } from "./data.js";
 import { SAMPLE_TICK_MS } from "./sample.js";
 
 const NOW = 1_780_000_000_000;
@@ -260,6 +260,32 @@ describe("fake engine mode", () => {
     expect(await start({ other: "x" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
   });
 
+  it("serves the start inputs of a sample item and of an item started with some, and none for an item without", async () => {
+    const { client } = await sampleEngine();
+    const first = await client.query({ type: "item_inputs", itemId: ITEM_IDS.findingsReady });
+    expect(first).toMatchObject({ ok: true, data: { inputs: [{ id: "environment", label: "Environment", type: "choice", value: "prod", chars: 4, truncated: false }, { id: "ticket", value: "NW-1042" }, { id: "alert", type: "text", value: expect.stringContaining("502 on POST /payments"), truncated: true }] } });
+    // The alert is a long paste: cut, with its full length.
+    if (!first.ok) throw new Error(first.error.message);
+    expect(first.data.inputs[2]).toMatchObject({ chars: expect.any(Number) });
+    expect(first.data.inputs[2]!.chars!).toBeGreaterThan(MAX_INPUT_REPLY_CHARS);
+    expect(first.data.inputs[2]!.value).toHaveLength(MAX_INPUT_REPLY_CHARS);
+    const started = await client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: ["checkout-web"], text: "Checkout is slow", inputs: { ticket: " NW-2001 " } });
+    if (!started.ok) throw new Error(started.error.message);
+    // The inputs left empty are listed without a value.
+    expect(await client.query({ type: "item_inputs", itemId: started.data.itemId })).toEqual({
+      ok: true,
+      data: {
+        inputs: [
+          { id: "environment", label: "Environment", type: "choice", truncated: false },
+          { id: "ticket", label: "Ticket id", type: "line", value: "NW-2001", chars: 7, truncated: false },
+          { id: "alert", label: "Alert", type: "text", truncated: false },
+        ],
+      },
+    });
+    expect(await client.query({ type: "item_inputs", itemId: ITEM_IDS.planApproval })).toEqual({ ok: true, data: { inputs: [] } });
+    expect(await client.query({ type: "item_inputs", itemId: "item_00000000-0000-4000-8000-000000000000" })).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+
   it("start_item keeps Commit by itself on the item, and refuses it for a workflow that does not offer it", async () => {
     const { client, next } = await sampleEngine();
     const on = await client.command({ type: "start_item", workflowId: "builtin/quick-change", repoIds: ["checkout-web"], text: "Tidy the cart badge", options: { commitByItself: true } });
@@ -469,6 +495,15 @@ describe("fake engine mode", () => {
     expect(await client.command(resolve)).toEqual({ ok: true, data: null });
     expect((await next()).item).toMatchObject({ id: ITEM_IDS.quickChange, state: "running", steps: [{ state: "running", detail: expect.stringContaining("runs again with your note"), changesNote: "Also log the sync id." }] });
     expect(await client.query({ type: "decision_diff", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID })).toMatchObject({ ok: false, error: { code: "stale_decision" } });
+  });
+
+  it("Approve on a plan takes the answers as a note and keeps them on the item; Approve on a change with a diff refuses a note", async () => {
+    const { client, next } = await sampleEngine();
+    const withDiff: CommandInput = { type: "resolve_decision", itemId: ITEM_IDS.quickChange, decisionId: DIFF_DECISION_ID, choice: "approve", note: "Use the proxy." };
+    expect(await client.command(withDiff)).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    const plan: CommandInput = { type: "resolve_decision", itemId: ITEM_IDS.planApproval, decisionId: PLAN_DECISION_ID, choice: "approve", note: "  Use the proxy.  " };
+    expect(await client.command(plan)).toEqual({ ok: true, data: null });
+    expect((await next()).item).toMatchObject({ id: ITEM_IDS.planApproval, state: "running", notes: expect.arrayContaining([{ number: expect.any(Number), text: "Use the proxy.", givenAt: expect.any(String), source: "answer", answers: [] }]) });
   });
 
   it("serves an agent's question: a blank reply is refused, a reply runs the step again in the same session, and ending it stops the item", async () => {

@@ -5,7 +5,7 @@
 // changed one row; "Show the cart count in the page title" has no lines.
 import { expect } from "vitest";
 import type { Locator, Page } from "playwright-core";
-import { drawer, flow, openRow, segment } from "./harness.js";
+import { drawer, flow, later, openRow, segment } from "./harness.js";
 
 const PLAN = "Reserve stock when an order is placed";
 const NO_LINES = "Show the cart count in the page title";
@@ -28,7 +28,7 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   // The second plan changed one choice: it stays on screen under its own heading. The risks are not a part of the card: they are in a box beside Approve.
   const heads = await names(row);
   expect(heads.map((name, at) => (at === 1 ? "changed" : name))).toEqual(["Needs your answer", "changed", "Reach"]);
-  expect(heads[1]).toMatch(/^Changed (after your note|since the last plan)$/);
+  expect(heads[1]).toBe("Changed after your note");
   expect(await row.locator(".nr-preview").count()).toBe(0);
   // The agent was unsure about one choice: it is the one line that needs you, with the word.
   const needs = row.locator(".plan-group").first();
@@ -46,11 +46,10 @@ flow("a plan's card leads with the choices made for you, the reach and the risks
   expect(await when.isVisible()).toBe(false);
   await fold.click();
   expect(await when.isVisible()).toBe(true);
-  // The grey line stays out of the row until asked for.
-  expect(await hold.locator(".plan-why-line").isVisible()).toBe(false);
+  // A changed row keeps its grey line on the row: no "why" to open. The rows of the fold have one.
+  expect(await hold.getByRole("button", { name: "Why: Hold time" }).count()).toBe(0);
   // The second plan holds the hold time at 30 minutes, the first said 60: marked with the old answer.
-  await hold.getByRole("button", { name: "Why: Hold time" }).click();
-  expect((await hold.innerText()).replace(/\s+/g, " ")).toContain("30 minutes, then released why an abandoned cart blocks stock for half an hour · was: 60 minutes, then released changed");
+  expect((await hold.innerText()).replace(/\s+/g, " ")).toContain("30 minutes, then released · an abandoned cart blocks stock for half an hour · was: 60 minutes, then released changed");
   expect(await row.locator(".plan-mark").count()).toBe(1);
   // Reach is flags: the outside service has its arrow; none lines are not drawn; the file list is folded.
   expect((await row.locator(".plan-flag-list li").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual(["! calls an outside service inventory-service POST /reservations ↗ · called by orders-api when an order is placed"]);
@@ -155,6 +154,8 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   await drawer(page).getByRole("button", { name: "Open full view" }).click();
   const full = page.locator(".expanded");
   const doc = full.locator('.ot-step[aria-label="Plan step · output"]');
+  // The question wizard opens with the view of a plan that has an Unsure choice; Later puts the bar and the tabs back.
+  await later(page);
   await doc.locator(".plan-parts").waitFor();
   expect((await names(doc)).filter((name) => !name.startsWith("Changed"))).toEqual(["Needs your answer", "Reach"]);
   // The plan waits for you: this is the decision view. No side column, and the risks are in the box beside Approve, not here.

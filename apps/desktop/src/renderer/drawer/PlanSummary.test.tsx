@@ -261,7 +261,7 @@ describe("PlanCard", () => {
   it("names the group after your note when the earlier attempt had one, and folds only the choices as before", async () => {
     const previous: PlanSummary = { ...PLAN, choices: [{ open: "Weather source", picked: "our proxy" }, ...PLAN.choices.slice(1)] };
     const made = card({ previous });
-    await act(async () => root.render(<PlanCard {...made.element.props} said={{ ...SAID, notes: [{ note: 1, kept: true, where: "a.ts:1", what: "x", place: "found" }] }} />));
+    await act(async () => root.render(<PlanCard {...made.element.props} afterNote />));
     expect($$(".plan-group .plan-label").map((el) => el.textContent)).toEqual(["Needs your answer· 1Leave one and Architect's pick stays.", "Changed after your note· 11 changed"]);
     expect($(".plan-more-line")?.textContent).toBe("5 more choices, as before, all confidentshow");
     expect($(".plan-more-line")?.getAttribute("aria-label")).toBe("5 more choices, as before, all confident");
@@ -269,6 +269,33 @@ describe("PlanCard", () => {
     const body = $(`#${CSS.escape($(".plan-more-line")!.getAttribute("aria-controls")!)}`) as HTMLElement;
     expect($$(".plan-group")[1]!.querySelector(".plan-mark")?.textContent).toBe("changed");
     expect(body.querySelector(".plan-mark")).toBeNull();
+  });
+
+  it("a retry that has judged an older note, but follows no new note, keeps the plain heading", async () => {
+    const previous: PlanSummary = { ...PLAN, choices: [{ open: "Weather source", picked: "our proxy" }, ...PLAN.choices.slice(1)] };
+    const made = card({ previous });
+    await act(async () => root.render(<PlanCard {...made.element.props} said={{ ...SAID, notes: [{ note: 1, kept: true, where: "a.ts:1", what: "x", place: "found" }] }} />));
+    expect($$(".plan-group .plan-label")[1]!.textContent).toMatch(/^Changed since the last plan/);
+  });
+
+  it("a changed row shows its grey line on the row, with no why", async () => {
+    const previous: PlanSummary = { ...PLAN, choices: [{ open: "Weather source", picked: "our proxy" }, ...PLAN.choices.slice(1)] };
+    await show({ previous });
+    const changed = $$(".plan-group")[1]!.querySelector(".plan-row")!;
+    expect(changed.querySelector(".plan-q")?.textContent).toBe("Weather source");
+    expect(changed.querySelector(".plan-why")).toBeNull();
+    expect(changed.textContent).toContain("the page calls api.open-meteo.com itself");
+  });
+
+  it("a row that is open but empty is not counted as changed by you", async () => {
+    await show();
+    const fold = $(".plan-more-line") as HTMLButtonElement;
+    await click(fold);
+    await click($$(".plan-row .plan-change").find((b) => b.getAttribute("aria-label") === "Change: Day or night"));
+    expect(fold.getAttribute("aria-label")).toBe("6 more choices, all confident");
+    expect($(".plan-edited")).toBeNull();
+    await type($(".plan-edit")!, "words");
+    expect(fold.getAttribute("aria-label")).toBe("6 more choices, all confident · 1 changed by you, not sent yet");
   });
 
   it("an Unsure choice shows its grey line on the row, with no why", async () => {

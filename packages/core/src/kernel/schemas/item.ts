@@ -193,6 +193,10 @@ export const FindingsSaidSchema = z.strictObject({
 /** The most notes of the engineer that go to a step (the latest ones), and the most characters of each that are sent. */
 export const MAX_YOUR_NOTES = 5;
 export const MAX_YOUR_NOTE_CHARS = 600;
+/** The answers that go with Approve are kept whole, up to the most the engine stores for a note; the notes together stay within `MAX_YOUR_NOTES_TOTAL_CHARS`. */
+export const MAX_YOUR_ANSWERS_CHARS = 2000;
+/** The most characters of all notes together that a step is given: with the headings it stays under the notes block's byte limit. */
+export const MAX_YOUR_NOTES_TOTAL_CHARS = 6000;
 
 /**
  * Where Tokama found the place an agent named for a note: a file of the tree, changed by the item or not,
@@ -650,7 +654,7 @@ export const ItemReadSchema = z.strictObject({
 /**
  * A note the engineer wrote on the item (a Request changes note, or an answer to an agent's
  * question), as it goes to the later steps. `number` counts all the notes of the item from 1, oldest
- * first, and is the number every step is given; `text` is cut to `MAX_YOUR_NOTE_CHARS`; `givenAt` is
+ * first, and is the number every step is given; `text` is cut to `MAX_YOUR_NOTE_CHARS` (the answers sent with Approve to `MAX_YOUR_ANSWERS_CHARS`); `givenAt` is
  * the name of the step it was written at; `source` tells a Request changes note from an answer to the
  * question the agent of that step asked. `answers` has one slot for each agent that was asked to
  * judge notes: the planner (a step that wrote a plan), the author (the step that edits) and the
@@ -658,7 +662,7 @@ export const ItemReadSchema = z.strictObject({
  */
 export const NoteRecordSchema = z.strictObject({
   number: z.int().positive(),
-  text: z.string().min(1).max(MAX_YOUR_NOTE_CHARS),
+  text: z.string().min(1).max(MAX_YOUR_ANSWERS_CHARS),
   givenAt: z.string().min(1).max(200),
   source: z.enum(["request_changes", "answer"]),
   answers: z

@@ -6,11 +6,12 @@
 import type { Setup } from "@tokama/core";
 import { useState, type ComponentType } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
-import { AgentIcon, BellIcon, BookIcon, GeneralIcon, PrivacyIcon, PulseIcon, WorkflowListIcon, TerminalIcon } from "../ui/icons.js";
+import { AgentIcon, BellIcon, BookIcon, GeneralIcon, PlugIcon, PrivacyIcon, PulseIcon, WorkflowListIcon, TerminalIcon } from "../ui/icons.js";
 import { WorkflowsPage } from "../workflows/WorkflowsPage.js";
 import { AgentsPage } from "./AgentsPage.js";
 import type { AgentTarget } from "./describe.js";
 import { AiClisPage } from "./AiClisPage.js";
+import { ConnectionsPage } from "./ConnectionsPage.js";
 import { DiagnosticsPage } from "./DiagnosticsPage.js";
 import { GeneralPage } from "./GeneralPage.js";
 import { NotificationsPage } from "./NotificationsPage.js";
@@ -23,7 +24,7 @@ type NavIcon = ComponentType;
 
 const TEXT = { nav: "Settings", back: "← Back", title: "Settings" } as const;
 
-export type SettingsPage = "general" | "notifications" | "repos" | "workflows" | "agents" | "ai-clis" | "diagnostics" | "privacy";
+export type SettingsPage = "general" | "notifications" | "connections" | "repos" | "workflows" | "agents" | "ai-clis" | "diagnostics" | "privacy";
 
 type Entry = { readonly group: string; readonly label: string } & (
   | { readonly shown: true; readonly id: SettingsPage; readonly icon: NavIcon }
@@ -38,8 +39,8 @@ const ENTRIES: readonly Entry[] = [
   { group: "Personal", label: "Notifications", id: "notifications", icon: BellIcon, shown: true },
   { group: "Personal", label: "Diagnostics", id: "diagnostics", icon: PulseIcon, shown: true },
   { group: "Personal", label: "Privacy", id: "privacy", icon: PrivacyIcon, shown: true },
+  { group: "Setup", label: "Connections", id: "connections", icon: PlugIcon, shown: true },
   { group: "Setup", label: "Repos", id: "repos", icon: BookIcon, shown: true },
-  { group: "Setup", label: "Connections", shown: false },
   { group: "Setup", label: "Workflows", id: "workflows", icon: WorkflowListIcon, shown: true },
   { group: "Setup", label: "Agents", id: "agents", icon: AgentIcon, shown: true },
   { group: "Engine", label: "AI CLIs", id: "ai-clis", icon: TerminalIcon, shown: true },
@@ -123,6 +124,8 @@ export function Settings({ bridge, connection, setup, onBack, initialPage = "age
         <GeneralPage bridge={bridge} connection={connection} focusSuggestions={focusAiSuggestions} onOpenPrivacy={() => setPage("privacy")} />
       ) : page === "notifications" ? (
         <NotificationsPage bridge={bridge} />
+      ) : page === "connections" ? (
+        <ConnectionsPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "repos" ? (
         <ReposPage bridge={bridge} connection={connection} setup={setup} />
       ) : page === "workflows" ? (

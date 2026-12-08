@@ -102,6 +102,18 @@ export function previousPlan(attempts: readonly { readonly attempt: number; read
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** The most characters of the agent's label, and of its pick, that the answers note quotes. */
+const ANSWER_QUOTE_LIMIT = 80;
+/**
+ * Cuts to `max` characters (whole code points), ending with … when cut. This file cannot import
+ * core values, so it keeps its own cut; it counts code points, unlike core's cutText (UTF-16
+ * units, cut between graphemes).
+ */
+const cut = (text: string, max: number): string => {
+  const chars = [...text];
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+};
+
 /** What a choice is called in the note: its first part, or its answer when the agent wrote no first part. */
 const labelOf = (choice: PlanChoice): string => choice.open ?? choice.picked;
 
@@ -133,4 +145,20 @@ export function planNote(choices: readonly PlanChoice[], edits: ReadonlyMap<numb
   const withKeep = [...head, ...(kept.length > 0 ? ["Keep:", ...kept] : []), ...tail].join("\n");
   const text = withKeep.length <= PLAN_NOTE_LIMIT || kept.length === 0 ? withKeep : [...head, ...tail, "Other choices: decide again."].join("\n");
   return { text, changes: changed.length, tooLong: text.length > PLAN_NOTE_LIMIT };
+}
+
+/**
+ * The note "Build with these" sends with Approve: only the answers you changed, each with the pick it replaces.
+ * The plan stays as written and is not planned again, so there is no Keep part. Empty when no answer changed.
+ */
+export function answersNote(choices: readonly PlanChoice[], edits: ReadonlyMap<number, string>): PlanNote {
+  const lines = choices.flatMap((choice, id) => {
+    const words = oneLine(edits.get(id) ?? "");
+    // The agent's words are quoted as JSON strings, so a quote or "My answer:" inside them stays inside the quotes and never passes for the engineer's answer.
+    // Each is cut to ANSWER_QUOTE_LIMIT first, so a few answers with long agent text still fit one note.
+    return words === "" ? [] : [`- ${JSON.stringify(cut(oneLine(labelOf(choice)), ANSWER_QUOTE_LIMIT))}: the plan picked ${JSON.stringify(cut(oneLine(choice.picked), ANSWER_QUOTE_LIMIT))}. My answer: ${words}`];
+  });
+  if (lines.length === 0) return { text: "", changes: 0, tooLong: false };
+  const text = ["My answers to the questions the plan left open. Build the plan with these answers:", ...lines].join("\n");
+  return { text, changes: lines.length, tooLong: text.length > PLAN_NOTE_LIMIT };
 }
