@@ -1,0 +1,40 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { claudeRouted } from "./provider.js";
+
+const folders: string[] = [];
+const home = (): string => {
+  const folder = mkdtempSync(join(tmpdir(), "tokama-provider-"));
+  folders.push(folder);
+  return folder;
+};
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+});
+
+describe("claudeRouted", () => {
+  it("is false by default and with the person's setup off", () => {
+    expect(claudeRouted({ env: {}, ownSetup: false })).toBe(false);
+  });
+
+  it("is true when an extra variable sets a base URL or a cloud provider", () => {
+    expect(claudeRouted({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" }, ownSetup: false })).toBe(true);
+    expect(claudeRouted({ env: { CLAUDE_CODE_USE_BEDROCK: "1" }, ownSetup: false })).toBe(true);
+  });
+
+  it("reads the env block of the person's settings only when their setup is on", () => {
+    const dir = home();
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" } }));
+    expect(claudeRouted({ env: { CLAUDE_CONFIG_DIR: dir }, ownSetup: false })).toBe(false);
+    expect(claudeRouted({ env: { CLAUDE_CONFIG_DIR: dir }, ownSetup: true })).toBe(true);
+  });
+
+  it("says no for a settings file that is broken or missing", () => {
+    const dir = home();
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    expect(claudeRouted({ env: { CLAUDE_CONFIG_DIR: dir }, ownSetup: true })).toBe(false);
+    expect(claudeRouted({ env: { CLAUDE_CONFIG_DIR: join(dir, "none") }, ownSetup: true })).toBe(false);
+  });
+});

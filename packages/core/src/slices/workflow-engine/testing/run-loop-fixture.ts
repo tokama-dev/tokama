@@ -10,7 +10,8 @@ import type { ProcessTable } from "../../../kernel/process/leftover.js";
 import { HostIdSchema, WorkflowRecordSchema, type AgentId, type ItemEvent, type ItemId, type RepoId, type StoredItem, type WorkflowRecord } from "../../../kernel/schemas/index.js";
 import type { Agent, Repo } from "../../config/index.js";
 import { EVENTS_FILE, ItemStore, openDecisions, readLog } from "../../items/index.js";
-import { createRunLoop, type RunLoop, type RunLoopDeps } from "../index.js";
+import { createRunLoop, type ConnectionsForRuns, type RunLoop, type RunLoopDeps } from "../index.js";
+import { ok } from "../../../kernel/result/index.js";
 
 // The fixture of the run loop's integration tests (`run-loop.*.int.test.ts`): one real git repo per
 // test, a store in a temp folder and a scripted agent. The files are separate so they run in
@@ -65,6 +66,17 @@ export const agent = (id: string, edit = true): Agent => ({
   owner: { kind: "builtin" },
 });
 export const AGENTS: Record<string, Agent> = { builder: agent("builder"), reviewer: agent("reviewer", false) };
+
+/** The agent with its MCP switch on: a step that names a connection needs it. */
+export const withMcp = (one: Agent): Agent => ({ ...one, limits: { ...one.limits, mcp: true } });
+/** One connection, `northwind-logs`, with a tool ticked, for the tests whose workflows name it. Nothing is stored. */
+export const northwindLogs = (localAiOnly: boolean): ConnectionsForRuns => ({
+  list: async () => [{ id: "northwind-logs", name: "Northwind logs", localAiOnly, ticked: ["query"], sentTo: [] }],
+  target: async () => ok({ transport: "stdio", command: "logs-mcp", args: [], env: {}, secrets: {} }),
+  recordSentTo: async () => undefined,
+});
+/** The same, with its Local AI only switch off. */
+export const NORTHWIND_LOGS = northwindLogs(false);
 
 export type StepInput = { id: string } & Record<string, unknown>;
 export function workflow(steps: readonly StepInput[], extra: Record<string, unknown> = {}): WorkflowRecord {

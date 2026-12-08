@@ -214,20 +214,29 @@ describe("buildPrompt: runtime data rules", () => {
     expect(refusal(base("report", { approvedSummary: "  \n" })).code).toBe("missing-summary");
   });
 
-  it("refuses a cloud step that has connections, whatever its data rule", () => {
+  it("builds the prompt of a cloud step that has connections, under any data rule that sends something", () => {
     for (const data of ["repo-and-diff", "summary-after-approval"] as const) {
       const forged = workflow([{ id: "build", agentId: "builder", text: "Build.", data, connections: ["northwind-logs"] }]);
-      expect(refusal(base("build", { workflow: forged, approvedSummary: "s" })).code).toBe("cloud-connections");
+      expect(built(base("build", { workflow: forged, approvedSummary: "s" })).user).toContain("Build.");
     }
   });
 
-  it("refuses a forged cloud repo-and-diff step that sees a connection-derived step", () => {
+  it("builds the prompt of a cloud repo-and-diff step that sees a connection-derived step, unless the connection is Local AI only", () => {
+    const forged = workflow([
+      { id: "investigate", agentId: "investigator", text: "Look.", connections: ["northwind-logs"] },
+      { id: "review", agentId: "reviewer", text: "Review.", data: "repo-and-diff", sees: ["investigate"] },
+    ]);
+    expect(built(base("review", { workflow: forged })).user).toContain("Review.");
+    expect(refusal(base("review", { workflow: forged, localAiOnlyConnections: new Set(["northwind-logs"]) })).code).toBe("cloud-connection-input");
+  });
+
+  it("refuses a forged cloud repo-and-diff step that sees a step with results from a Local AI only connection", () => {
     const forged = workflow([
       { id: "investigate", agentId: "investigator", text: "Look.", connections: ["northwind-logs"] },
       { id: "plan", agentId: "planner", text: "Plan.", sees: ["investigate"] },
       { id: "review", agentId: "reviewer", text: "Review {{ plan.steps }}.", data: "repo-and-diff", sees: ["plan"] },
     ]);
-    const error = refusal(base("review", { workflow: forged }));
+    const error = refusal(base("review", { workflow: forged, localAiOnlyConnections: new Set(["northwind-logs"]) }));
     expect(error.code).toBe("cloud-connection-input");
     expect(error.message).toContain('"plan"');
   });
@@ -247,8 +256,11 @@ describe("buildPrompt: runtime data rules", () => {
     expect(cutText).toContain("END\n");
 
     // The investigation step has connections: its words may not reach a cloud builder.
-    const derived = refusal(base("build", { feedback: { fromStepId: "investigate" as StepId, text: "Found SECRET-LOG-LINE" } }));
+    const held = new Set(["northwind-logs"]);
+    const derived = refusal(base("build", { feedback: { fromStepId: "investigate" as StepId, text: "Found SECRET-LOG-LINE" }, localAiOnlyConnections: held }));
     expect(derived.code).toBe("cloud-connection-input");
+    // Without the switch, a cloud step may get it.
+    expect(built(base("build", { feedback: { fromStepId: "investigate" as StepId, text: "Found it" } })).user).toContain("Found it");
     // A local step may get it.
     expect(built(base("plan", { feedback: { fromStepId: "investigate" as StepId, text: "Found it" } })).user).toContain("Found it");
   });
@@ -297,7 +309,7 @@ describe("buildPrompt: runtime data rules", () => {
       { id: "review", agentId: "reviewer", text: "Review.", data: "repo-and-diff", sees: ["relay"] },
       { id: "investigate", agentId: "investigator", text: "Look.", connections: ["northwind-logs"] },
     ]);
-    expect(refusal(base("review", { workflow: forged })).code).toBe("cloud-connection-input");
+    expect(refusal(base("review", { workflow: forged, localAiOnlyConnections: new Set(["northwind-logs"]) })).code).toBe("cloud-connection-input");
   });
 
   it("refuses a step whose own sees names a later or unknown step", () => {

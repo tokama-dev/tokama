@@ -37,6 +37,8 @@ import {
   newId,
   newerWorkflowRecordMessage,
   REPLY_ID,
+  type AiCliId,
+  type ConnectionId,
   type DecisionId,
   replyAttemptOf,
   followUpWorkflowOk,
@@ -69,6 +71,7 @@ import {
   type ItemDiff,
   type ItemId,
   type ItemOutcome,
+  MAX_ATTEMPT_CONNECTIONS,
   MAX_USED_SERVERS,
   type ReadRef,
   type RepoId,
@@ -140,6 +143,9 @@ import { placeNotes } from "./note-place.js";
 import { deltaOf } from "./attempt-delta.js";
 import { askLineOf, parseHeadline, parseHeadlineOfTail, withoutHeadlineBlock, type ParsedHeadline } from "./summary.js";
 import { parseVerdict, VERDICT_RULE } from "./verdict.js";
+import { type StepProvider } from "./connection-pairs.js";
+import { reviewedSteps } from "./review-range.js";
+import { blockedFor, carriedBy, connectionsOf, connectionStartProblem, handOverFor, localAiOnlyIds, type ConnectionsForRuns, type ProviderOf } from "./run-connections.js";
 
 /** An agent call that ended, as the run loop saw it. */
 export interface AgentCallFact {
@@ -181,6 +187,10 @@ export interface RunLoopDeps {
    */
   readonly agent: (repo: Repo | undefined, id: Agent["id"], workflow: WorkflowRecord) => Agent | { readonly problem: string } | undefined;
   readonly runtime: (agent: Agent) => AgentRuntime | undefined;
+  /** The connections of this machine, read at each use. Absent: a workflow that uses a connection does not start. */
+  readonly connections?: ConnectionsForRuns;
+  /** The AI service a cloud agent's calls go to, for the line "Results from X go to Y". Absent: the CLI's id stands for it. */
+  readonly provider?: (agent: Agent) => StepProvider | undefined;
   /** Loop guards of every agent call; its timeout is also the call's. Default: `agentCliGuardDefaults`. */
   readonly guard?: LoopGuardSettings;
   /** Per setup or check command. Default: 20 minutes. */
@@ -479,6 +489,20 @@ export const plansWanted = (workflow: WorkflowRecord, step: WorkflowStepDef): bo
 };
 
 /**
+ * The AI service each step of a workflow sends to, for the connection pairs; undefined for a local
+ * agent or one that cannot run. `notes` says the step's prompt carries the engineer's notes. The run
+ * loop and `setup` both ask it, so the line, the start refusal and the call check agree.
+ */
+export function stepProviders<A extends { readonly cliId: AiCliId; readonly limits: { readonly edit: boolean } }>(workflow: WorkflowRecord, agentOf: (step: WorkflowStepDef) => A | { readonly problem: string } | undefined, providerOf: ((agent: A) => StepProvider | undefined) | undefined): ProviderOf {
+  return (step) => {
+    const agent = agentOf(step);
+    if (agent === undefined || "problem" in agent || !runsInCloud(agent.cliId)) return undefined;
+    const provider = providerOf?.(agent) ?? { cliId: agent.cliId, cliName: agent.cliId, name: agent.cliId, routed: false };
+    return { ...provider, notes: stepGetsNotes(agent, step, readsOnly(workflow), plansWanted(workflow, step)) };
+  };
+}
+
+/**
  * Which lines after the headline a step's agent is asked for besides the plan: MUST lines on a
  * reviewer step, EVIDENCE and NEXT lines on the last step of a workflow that finishes with
  * findings, a SINCE line (from its second attempt on) on a step that builds. A document finish
@@ -507,14 +531,6 @@ function mayProposeNoChange(item: StoredItem, workflow: WorkflowRecord, step: Wo
   return !item.decisions.some((d) => d.stepId === step.id && d.proposes === "no_change" && d.resolved?.choice === REQUEST_CHANGES_ID);
 }
 
-/** The steps a reviewer step reviews, as workflow validation draws them: from the back target, or after the previous reviewer. */
-function reviewedSteps(workflow: WorkflowRecord, index: number): WorkflowStepDef[] {
-  const step = workflow.steps[index]!;
-  const target = step.ifChangesRequested?.action === "back" ? workflow.steps.findIndex((s) => s.id === (step.ifChangesRequested as { stepId: StepId }).stepId) : -1;
-  const previous = workflow.steps.slice(0, index).findLastIndex((s) => s.doneWhen === "reviewer approves");
-  const start = target >= 0 && target < index ? target : previous + 1;
-  return workflow.steps.slice(start, index);
-}
 
 type Worktree = ItemWorktree & { readonly path: string; readonly protectedDigest?: string };
 
@@ -524,6 +540,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   const commandTimeoutMs = deps.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
   const live = new Map<ItemId, Live>();
   const refLedger = createRefLedger(git);
+  /** Which AI service each step of the workflow sends to; undefined for a local agent or one that cannot run. Declared first: a call that recovery restarts reaches it before the rest of this function has run. */
+  const providerFor = (repo: Repo | undefined, workflow: WorkflowRecord): ProviderOf => stepProviders(workflow, (step) => deps.agent(repo, step.agentId, workflow), deps.provider);
   /** The branches and tags an item's latest attempt started from, in its own repo and in each repo it reads (`repoId`); only that attempt is judged by it. */
   const refWatches = new Map<ItemId, { readonly stepId: StepId; readonly attempt: number; readonly watches: ReadonlyArray<{ readonly repoId?: RepoId; readonly watch: RefWatch }> }>();
   const finisher = createFinisher({
@@ -1722,7 +1740,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * never gets them claimed for its tree.
    */
   const checkSummaryFor = async (ctx: Context, step: WorkflowStepDef, reviewed: string | undefined): Promise<string | undefined> => {
-    const checked = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
+    const checked = reviewedSteps(ctx.workflow.steps, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
     const attempt = checked === undefined ? undefined : storedStep(ctx.item, checked.id).attempts.findLast((a) => a.result === "passed");
     if (checked === undefined || attempt === undefined || attempt.checks.length === 0 || attempt.tree === undefined || attempt.tree !== reviewed) return undefined;
     const header = `Checks of step ${checked.name} on the tree you review:`;
@@ -1798,7 +1816,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const reviewer = step.doneWhen === "reviewer approves";
     if (reviewer) {
       // Workflow validation refuses this; a forged or damaged record is refused here too.
-      const own = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).find((s) => s.agentId === step.agentId);
+      const own = reviewedSteps(ctx.workflow.steps, ctx.workflow.steps.indexOf(step)).find((s) => s.agentId === step.agentId);
       if (own !== undefined) return runFailed(item, stepId, attempt, "crash", `Step ${step.name} reviews step ${own.name} with the same agent, ${step.agentId}; a reviewer must be another agent.`);
     }
     if (worktree !== undefined) {
@@ -1853,11 +1871,17 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const kind = blockKindOf(ctx.workflow, step);
     // The engineer's notes, word for word, and the rule for the line each one gets: only where the step is given the item text.
     const given = notesFor(ctx, item, step);
-    // A cloud step gets nothing a step with results from connections wrote: not its NOTE lines (named by step name in the records), not its points.
-    const derivedSteps = runsInCloud(agent.cliId) ? connectionDerivedSteps(ctx.workflow.steps) : undefined;
+    // A cloud step gets nothing a step with results from a connection set to Local AI only wrote: not its NOTE lines (named by step name in the records), not its points. The switch is read now, at the call.
+    const listed = await connectionsOf(ctx.workflow, deps.connections);
+    if (!listed.ok) return runFailed(item, stepId, attempt, "crash", listed.error);
+    // Checked before the prompt is built, so a stop in mid-run gives the switch's own sentence on every route: the step's own connection, a step it sees, and a reviewer's feedback.
+    const stopped = blockedFor(ctx.workflow, step, listed.value, providerFor(ctx.repo, ctx.workflow));
+    if (stopped !== undefined) return runFailed(item, stepId, attempt, "crash", stopped);
+    const noCloudFor = localAiOnlyIds(listed.value);
+    const derivedSteps = runsInCloud(agent.cliId) ? connectionDerivedSteps(ctx.workflow.steps, noCloudFor) : undefined;
     const notesText = notesBlock(given, reviewer, derivedSteps === undefined ? undefined : new Set(ctx.workflow.steps.filter((candidate) => derivedSteps.has(candidate.id)).map((candidate) => candidate.name)));
     // The reviewed steps' own headlines and points go to the reviewer as data, under the data rule of the item text; the rule is sent only with the block.
-    const builderPoints = reviewer && itemTextSent(agent.cliId, step.data) ? builderPointsBlock(item, reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)), derivedSteps) : undefined;
+    const builderPoints = reviewer && itemTextSent(agent.cliId, step.data) ? builderPointsBlock(item, reviewedSteps(ctx.workflow.steps, ctx.workflow.steps.indexOf(step)), derivedSteps) : undefined;
     const rules = reviewer
       ? REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + (given.length > 0 ? REVIEWER_NOTES_RULE : "") + (builderPoints !== undefined ? BUILDER_POINTS_RULE : "") + VERDICT_RULE
       : (kind === "whole" && ranBefore(item, stepId, attempt) ? WHOLE_RULE : HEADLINE_RULE) + (plansWanted(ctx.workflow, step) ? PLAN_RULE : "") + (kind === "findings" ? FINDINGS_RULE : marksWanted(ctx.workflow, step) ? EVIDENCE_MARKS_RULE : "") + (mayProposeNoChange(item, ctx.workflow, step) ? NO_CHANGE_RULE : "") + (given.length > 0 ? NOTES_RULE + (plansWanted(ctx.workflow, step) ? PLAN_NOTES_RULE : "") : "") + (answered?.attempt.result === "passed" ? FOLLOW_UP_RULE : "") + ASK_RULE;
@@ -1903,6 +1927,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         worktreeRoot: callFolder,
         ...(workspace !== undefined && { workspace }),
         ...(deps.localOnly === true && { localOnly: true }),
+        ...(noCloudFor.size > 0 && { localAiOnlyConnections: noCloudFor }),
       });
     // Built whole even when the session is continued: its refusals (local-only mode, the data rule) apply to the answer too.
     const first = promptFor(!sameSession);
@@ -1913,6 +1938,31 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
     const commands = step.doneWhen === "checks pass" ? checkCommands(ctx, step) : [];
     const limits: ToolLimits = reviewer || readsOnly(ctx.workflow) ? { ...agent.limits, edit: false } : agent.limits;
+    // The connections this call gets, checked again now: a switch turned on while the item runs stops a cloud call before its CLI starts.
+    const handed = await handOverFor(ctx.workflow, step, deps.connections, providerFor(ctx.repo, ctx.workflow));
+    if (!handed.ok) return runFailed(item, stepId, attempt, "crash", handed.error);
+    if (handed.value !== undefined && !(limits.mcp === true && (limits.shell || runtime.shellAlwaysOn === true))) {
+      return runFailed(item, stepId, attempt, "crash", `The step '${step.name}' uses connections, but agent ${agent.id} has ${limits.mcp === true ? "its shell" : "its MCP switch"} off. Turn it on in the agent's file.`);
+    }
+    // Calls to each connection's tools in this attempt, counted from the stream; only ids and numbers are kept.
+    const connectionCalls = new Map<string, number>();
+    // What this call carries to its AI service: the pairs of the one pair computation for this step. Written, with `sent_to`, when a cloud call starts.
+    const carried = carriedBy(ctx.workflow, stepId, providerFor(ctx.repo, ctx.workflow), new Set(handed.value?.connections.map((one) => one.id)));
+    const carriedRecord = [
+      ...(handed.value?.connections ?? []).map((one) => ({ connectionId: one.id as ConnectionId, ...(handed.value!.sentTo.has(one.id) && { sentTo: handed.value!.sentTo.get(one.id)! }) })),
+      ...carried.filter((one) => one.given === false),
+    ].slice(0, MAX_ATTEMPT_CONNECTIONS);
+    const recordCarried = async (): Promise<void> => {
+      if (carriedRecord.length > 0) append(item.id, [{ type: "connections_given", stepId, attempt, connections: carriedRecord }]);
+      if (deps.connections === undefined) return;
+      for (const one of carried) {
+        try {
+          await deps.connections.recordSentTo(one.connectionId, one.sentTo);
+        } catch (error) {
+          deps.log?.(`the first start with connection ${one.connectionId} was not recorded: ${String(error)}`);
+        }
+      }
+    };
     // A step that may not edit still has a shell, so what it writes is put back after the call. The tree
     // before is the one later steps build on.
     let before: string | undefined;
@@ -1966,6 +2016,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const callWith = async (text: string, resume: { readonly sessionId: string } | undefined): Promise<GuardedCallResult> => {
     // What the runtime says it used for this call: it reads the person's switch itself when the call starts.
     let ownSetup: boolean | undefined;
+    // Written when the CLI's process starts (its `started` event): a call the runtime refuses first (a name clash, a missing CLI) or that is stopped before that has sent nothing anywhere.
+    let recording: Promise<void> | undefined;
     const call = await runGuardedCall(
       runtime,
       {
@@ -1976,6 +2028,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         // An item with no repo has no repo whose own CLI settings or MCP servers could apply.
         ...(ctx.repo !== undefined && { repoPath: ctx.repo.path }),
         ...(ctx.repo?.mcpServers !== undefined && { repoMcp: ctx.repo.mcpServers }),
+        ...(handed.value !== undefined && { connections: handed.value.connections }),
         limits,
         timeoutMs: guard.timeoutMs,
         ...(resume !== undefined && { resume }),
@@ -2000,9 +2053,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           }
           // Written at once: a restart matches the process by this start time.
           if (event.type === "started") ownSetup = event.ownSetup;
+          if (event.type === "started") recording ??= recordCarried();
           if (event.type === "started" && event.envNames !== undefined) passedEnvAttempts.set(cutKey(item.id, stepId, attempt), event.envNames);
           // Names of the repo's own MCP servers this call was not given: kept on the attempt, so the item says what it ran without.
           if (event.type === "started" && event.repoServersSkipped !== undefined) append(item.id, [{ type: "repo_servers_skipped", stepId, attempt, servers: event.repoServersSkipped }]);
+          // The person's own servers a connection of this call replaced: said in the step's log, by name.
+          if (event.type === "started" && event.ownServersLeftOut !== undefined) {
+            for (const name of event.ownServersLeftOut) lineLogOf(item.id, stepId, attempt).add({ by: "tokama", kind: "event", text: `Left out your own server '${name}': a Tokama connection has that name.` });
+          }
           if (event.type === "started" && event.pid >= 2) {
             // What the agent ran with is kept here, at the start, so a running step shows it too; the agent's file may change before the call ends.
             const launch = event.access === undefined ? undefined : { cliId: agent.cliId, model: agent.model, ...event.access, ...(runtime.resumes === true && { resumes: true as const }) };
@@ -2014,6 +2072,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
           }
           if (event.type === "tool_call") {
             calledTools = true;
+            if (event.server !== undefined && handed.value?.connections.some((one) => one.id === event.server) === true) connectionCalls.set(event.server, (connectionCalls.get(event.server) ?? 0) + 1);
             if (event.server !== undefined && !calledServers.has(event.server) && calledServers.size < MAX_USED_SERVERS) {
               calledServers.add(event.server);
               append(item.id, [{ type: "server_used", stepId, attempt, server: event.server }]);
@@ -2026,6 +2085,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         onActivity: (state) => reportActivity(item, stepId, attempt, "agent", state),
       },
     ).finally(() => reportActivity(item, stepId, attempt, "agent", undefined));
+    await recording;
+    // How often each connection was called, as numbers; a second call of the attempt adds its own.
+    if (connectionCalls.size > 0) {
+      append(item.id, [{ type: "connection_calls", stepId, attempt, calls: [...connectionCalls].map(([connectionId, calls]) => ({ connectionId: connectionId as ConnectionId, calls })) }]);
+      connectionCalls.clear();
+    }
     // Recorded first and whatever happened, a stop included: the tokens were spent. Usage is
     // accounting, so a refused write is logged, not a run failure.
     const recorded = store.append(item.id, [
@@ -3027,6 +3092,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // The values are checked here, whoever asks: what the item keeps is what the workflow declared.
       const inputs = checkStartInputs(input.workflow.inputs, input.inputs);
       if (!inputs.ok) return failure("invalid_request", inputs.error);
+      const refused = await connectionStartProblem(input.workflow, deps.connections, providerFor(input.repoId === undefined ? undefined : deps.repo(input.repoId), input.workflow));
+      if (refused !== undefined) return failure("invalid_request", refused);
       if (input.repoId === undefined) return startWithoutRepo(input, inputs.value);
       const repo = deps.repo(input.repoId);
       if (repo === undefined) return failure("not_found", `No repo ${input.repoId}.`);

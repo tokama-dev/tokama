@@ -8,14 +8,21 @@
 // from the CLI's files to one file of this call, mode 0600 in a folder of mode 0700, and nowhere else:
 // no log line, event, record or error carries one, and a file that cannot be read or parsed is left
 // out without a word about its text. Only the names leave this module.
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { readTextFile, replaceTextSync } from "../../../kernel/fs-safe/index.js";
 import { jsonFingerprint } from "../../../kernel/hash/index.js";
-import { repoServerLeftOut, type RepoMcpChoice } from "../../../kernel/ports/index.js";
-import type { SkippedRepoServer } from "../../../kernel/schemas/index.js";
+import { repoServerLeftOut, type ConnectionHandOver, type RepoMcpChoice } from "../../../kernel/ports/index.js";
+import { err, ok, type Result } from "../../../kernel/result/index.js";
+import { ToolNameSchema, type SkippedRepoServer } from "../../../kernel/schemas/index.js";
 import { textValuesIn } from "../../../kernel/text/index.js";
+
+// Known limit: while a call runs, a connection's secret is in the call's config file (mode 0600) and, for a
+// stdio server, in the server's environment. The agent's shell runs as the same user, so it can read both.
+// Tokama keeps the secret out of every log, record, prompt and error, not out of the agent's own reach. See
+// issue #796.
 
 /** The CLI's global file is often several MB, one entry for each project the person ever opened. */
 const MAX_GLOBAL_BYTES = 64 * 1024 * 1024;
@@ -144,11 +151,63 @@ export function sweepMcpConfigs(runDir: string): void {
   }
 }
 
+/** The servers of a call's connections, for its own config file, and what the call may use of them. */
+export interface ConnectionServers {
+  readonly servers: McpServerSet;
+  /** For each server in `servers`, the tools the call may use, one by one. */
+  readonly tools: Readonly<Record<string, readonly string[]>>;
+  /** For each server in `servers`, the tools of its stored listing that the call may not use: they get a deny rule, which no allow rule of the person's can override. */
+  readonly denied: Readonly<Record<string, readonly string[]>>;
+  /** The connection id behind each server name of the file, for the records and logs. */
+  readonly ids: Readonly<Record<string, string>>;
+  /** Every secret value, revealed: what an error of the call must not repeat, whatever its length. */
+  readonly secrets: ReadonlySet<string>;
+}
+
+/** A random word for each call, put before a connection's id in the server name: no rule that was written before the call can name its server. */
+export const newCallPrefix = (): string => `tk${randomBytes(3).toString("hex")}_`;
+
 /**
- * Writes the servers to a new file of mode 0600 in a new folder of mode 0700 under `runDir`. Undefined
+ * The connections as servers of the call's config file: a stdio one gets its plain and secret variables
+ * in `env`, an http one its secret headers. A connection with no allowed tool is left out. A name the CLI
+ * would change, a tool name that is not one, or two connections with one name fails the whole call, with a
+ * message that holds none of the values. Writes nothing.
+ *
+ * The server's name is `prefix` and the id, so a prefix that is new for each call keeps an allow rule
+ * from the person's settings (`mcp__<id>`, `mcp__<id>__*`) from matching it; `ids` maps the name back.
+ */
+export function connectionServers(connections: readonly ConnectionHandOver[], prefix = ""): Result<ConnectionServers, string> {
+  const servers: Record<string, ServerDefinition> = {};
+  const tools: Record<string, readonly string[]> = {};
+  const denied: Record<string, readonly string[]> = {};
+  const ids: Record<string, string> = {};
+  const secrets = new Set<string>();
+  for (const connection of connections) {
+    if (connection.tools.length === 0) continue;
+    const name = `${prefix}${connection.id}`;
+    if (!SAFE_NAME.test(name)) return err(`A connection has a name Claude Code cannot use: it may hold only letters, digits, _ and -, at most ${64 - prefix.length}.`);
+    if (Object.hasOwn(servers, name)) return err("Two connections of the step have the same name.");
+    if (!connection.tools.every((tool) => ToolNameSchema.safeParse(tool).success)) return err("A connection has an allowed tool with a name Claude Code cannot use.");
+    const target = connection.server;
+    const revealed = Object.entries(target.secrets).map(([secretName, secret]): [string, string] => [secretName, secret.reveal()]);
+    for (const [, value] of revealed) if (value !== "") secrets.add(value);
+    servers[name] =
+      target.transport === "stdio"
+        ? { type: "stdio", command: target.command, args: [...target.args], env: { ...target.env, ...Object.fromEntries(revealed) } }
+        : { type: "http", url: target.url, headers: Object.fromEntries(revealed) };
+    tools[name] = [...new Set(connection.tools)];
+    denied[name] = (connection.denied ?? []).filter((tool) => ToolNameSchema.safeParse(tool).success);
+    ids[name] = connection.id;
+  }
+  return ok({ servers, tools, denied, ids, secrets });
+}
+
+/**
+ * Writes the servers to a new file of mode 0600 in a new folder of mode 0700 under `runDir`; `secrets` are
+ * added to the texts an error must not repeat. Undefined
  * when there is no server, or the file cannot be written (the call then runs with no MCP server).
  */
-export function writeMcpConfig(runDir: string, servers: McpServerSet): McpConfigFile | undefined {
+export function writeMcpConfig(runDir: string, servers: McpServerSet, secrets: Iterable<string> = []): McpConfigFile | undefined {
   const names = Object.keys(servers);
   if (names.length === 0) return undefined;
   let folder: string | undefined;
@@ -159,7 +218,7 @@ export function writeMcpConfig(runDir: string, servers: McpServerSet): McpConfig
     const written = replaceTextSync(path, `${JSON.stringify({ mcpServers: servers })}\n`, 0o600);
     if (!written.ok) throw new Error("not written");
     const made = folder;
-    return { path, servers: names, secrets: textValuesIn(servers), remove: () => rmSync(made, { recursive: true, force: true }) };
+    return { path, servers: names, secrets: new Set([...textValuesIn(servers), ...secrets]), remove: () => rmSync(made, { recursive: true, force: true }) };
   } catch {
     if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
     return undefined;

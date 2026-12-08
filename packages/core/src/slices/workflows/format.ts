@@ -22,6 +22,8 @@ import {
   StartNeedSchema,
   StepIdSchema,
   TagColorSchema,
+  ToolNameSchema,
+  MAX_CONNECTION_TOOLS,
 } from "../../kernel/schemas/index.js";
 
 /** `90m`, `2h`, `1h30m`. */
@@ -31,6 +33,10 @@ const MAX_ENTRIES = 20;
 const fewEntries = (value: object) => Object.keys(value).length <= MAX_ENTRIES;
 const tooMany = `has more than ${MAX_ENTRIES} entries`;
 const connections = z.record(ConnectionIdSchema, ConnectionAccessSchema).refine(fewEntries, tooMany);
+/** A step names a connection by its access word (all the ticked tools), or narrows it to some of the ticked tools. */
+const stepConnections = z
+  .record(ConnectionIdSchema, z.union([ConnectionAccessSchema, z.strictObject({ tools: z.array(ToolNameSchema).min(1).max(MAX_CONNECTION_TOOLS) })]))
+  .refine(fewEntries, tooMany);
 const back = z.strictObject({ back: StepIdSchema });
 
 /** One input the workflow asks for at Start. The rules between its fields (a choice has options, the others have none) are checked with the whole file. */
@@ -55,7 +61,7 @@ export const StepFileSchema = z.strictObject({
   max_attempts: z.int().min(1).max(10).optional(),
   data: DataRuleSchema.optional(),
   sees: z.array(StepIdSchema).max(20).optional(),
-  uses: z.strictObject({ connections: connections.optional() }).optional(),
+  uses: z.strictObject({ connections: stepConnections.optional() }).optional(),
   icon: IconNameSchema.optional(),
   color: TagColorSchema.optional(),
 });

@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { AgentCallProblemSchema, AgentCallUsageSchema, MAX_SERVER_NAME, MAX_SKIPPED_SERVERS, SkippedRepoServerSchema } from "./usage.js";
 import {
+  ConnectionIdSchema,
   DecisionIdSchema,
   EpochMsSchema,
   HostIdSchema,
@@ -16,6 +17,9 @@ import {
 import { InputValuesSchema } from "./workflow-inputs.js";
 import {
   AgentLaunchSchema,
+  AttemptConnectionGivenSchema,
+  AttemptConnectionSchema,
+  MAX_ATTEMPT_CONNECTIONS,
   AskedSchema,
   AttemptReplySchema,
   AttemptResultSchema,
@@ -207,6 +211,18 @@ const ServerUsedSchema = z.strictObject({ type: z.literal("server_used"), stepId
  * them for the repo or they changed since. Names only. A second call of the attempt adds the names it left out.
  */
 const RepoServersSkippedSchema = z.strictObject({ type: z.literal("repo_servers_skipped"), stepId: StepIdSchema, attempt, servers: z.array(SkippedRepoServerSchema).min(1).max(MAX_SKIPPED_SERVERS) });
+/**
+ * The attempt's agent call was given these connections, each with the AI service it sends them to
+ * (absent for a local agent). Ids and a company word only: never a tool, an argument or a result.
+ */
+const ConnectionsGivenSchema = z.strictObject({ type: z.literal("connections_given"), stepId: StepIdSchema, attempt, connections: z.array(AttemptConnectionGivenSchema).min(1).max(MAX_ATTEMPT_CONNECTIONS) });
+/** The attempt's agent call ended and called these connections this many times. A connection it never called is not listed. */
+const ConnectionCallsSchema = z.strictObject({
+  type: z.literal("connection_calls"),
+  stepId: StepIdSchema,
+  attempt,
+  calls: z.array(z.strictObject({ connectionId: ConnectionIdSchema, calls: z.int().positive() })).min(1).max(MAX_ATTEMPT_CONNECTIONS),
+});
 const OpenedSchema = z.array(z.strictObject({ repoId: RepoIdSchema, files: z.int().nonnegative() })).max(1 + MAX_READ_REPOS);
 const AttemptEndedSchema = z.strictObject({
   type: z.literal("attempt_ended"),
@@ -368,6 +384,8 @@ export const ItemEventBodySchema = z.discriminatedUnion("type", [
   ProcessesStoppedSchema,
   ServerUsedSchema,
   RepoServersSkippedSchema,
+  ConnectionsGivenSchema,
+  ConnectionCallsSchema,
   AttemptEndedSchema,
   StepEndedSchema,
   ItemReopenedSchema,
@@ -411,6 +429,8 @@ export const ItemEventSchema = z.discriminatedUnion("type", [
   ProcessesStoppedSchema.extend(envelope),
   ServerUsedSchema.extend(envelope),
   RepoServersSkippedSchema.extend(envelope),
+  ConnectionsGivenSchema.extend(envelope),
+  ConnectionCallsSchema.extend(envelope),
   AttemptEndedSchema.extend(envelope),
   StepEndedSchema.extend(envelope),
   ItemReopenedSchema.extend(envelope),
@@ -478,6 +498,8 @@ export const AttemptRecordSchema = z.strictObject({
   servers: z.array(z.string().min(1).max(MAX_SERVER_NAME)).max(MAX_USED_SERVERS).optional(),
   /** The MCP servers of the repo's own files that the agent's call left out, by name with the reason; absent when none. */
   repoServersSkipped: z.array(SkippedRepoServerSchema).max(MAX_SKIPPED_SERVERS).optional(),
+  /** The connections the agent was given, with where their results go and the number of tool calls; absent when none. */
+  connections: z.array(AttemptConnectionSchema).max(MAX_ATTEMPT_CONNECTIONS).optional(),
   processes: z.array(ProcessRecordSchema),
   checks: z.array(CheckRecordSchema),
   /** The latest setup run before the checks; kept apart so counts, risk and repeats read only real checks. */

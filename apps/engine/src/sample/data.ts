@@ -327,6 +327,70 @@ const workflows = {
       { name: "Challenge", stage: "review", agentId: "investigator", data: "repo-and-diff" },
     ],
   },
+  /**
+   * A cloud step that starts: the other three states of the line "Results from X go to Y" next to the
+   * blocked one of "Orders slow path". The first send to an AI service, one the connection has used
+   * before (quiet), and a call that its environment can route elsewhere than the company's own service.
+   * The step ids in the lines are the step names in kebab case.
+   */
+  latencyReview: {
+    id: "builtin/orders-latency-review",
+    name: "Orders latency review",
+    kind: "investigation",
+    icon: "magnifying-glass",
+    color: "sand",
+    connections: [
+      { connectionId: "app-insights-prod", access: "query" },
+      { connectionId: "azure-prod", access: "read-only" },
+      { connectionId: "grafana-prod", access: "read-only" },
+    ],
+    connectionLines: [
+      { connectionId: "app-insights-prod", cliId: "claude-code", provider: "Anthropic", firstTime: true, stepIds: ["review"] },
+      { connectionId: "azure-prod", cliId: "claude-code", provider: "Anthropic", firstTime: false, stepIds: ["review"] },
+      { connectionId: "grafana-prod", cliId: "claude-code", provider: "Anthropic", routed: true, firstTime: true, stepIds: ["review"] },
+    ],
+    start: { needs: ["text"], askBeforeCloud: false },
+    warnings: [],
+    steps: [
+      {
+        name: "Review",
+        stage: "working",
+        agentId: "architect",
+        data: "results",
+        uses: [
+          { connectionId: "app-insights-prod", access: "query" },
+          { connectionId: "azure-prod", access: "read-only" },
+          { connectionId: "grafana-prod", access: "read-only" },
+        ],
+      },
+    ],
+  },
+  /**
+   * Cloud steps that name connections: the lines "Results from X go to Y", one for a connection whose
+   * results would go out for the first time and one for the sample connection set to Local AI only,
+   * which blocks the start. The step ids in the lines are the step names in kebab case.
+   */
+  cloudInvestigation: {
+    id: "builtin/orders-slow-path",
+    name: "Orders slow path",
+    kind: "investigation",
+    icon: "magnifying-glass",
+    color: "teal",
+    connections: [
+      { connectionId: "app-insights-prod", access: "query" },
+      { connectionId: "postgres-prod", access: "read-only" },
+    ],
+    connectionLines: [
+      { connectionId: "app-insights-prod", cliId: "claude-code", provider: "Anthropic", firstTime: true, stepIds: ["query-logs"] },
+      { connectionId: "postgres-prod", cliId: "claude-code", provider: "Anthropic", firstTime: true, stepIds: ["check-orders"], blocked: { reason: "local_ai_only", stepId: "check-orders" } },
+    ],
+    start: { needs: ["text"], askBeforeCloud: false },
+    warnings: [],
+    steps: [
+      { name: "Query logs", stage: "working", agentId: "architect", data: "results", uses: [{ connectionId: "app-insights-prod", access: "query" }] },
+      { name: "Check orders", stage: "working", agentId: "architect", data: "results", uses: [{ connectionId: "postgres-prod", access: "read-only" }] },
+    ],
+  },
 };
 
 /** The workflow with what each step's agent may do and the tool it runs on, as the engine's setup reply carries them. */
@@ -373,7 +437,7 @@ export function sampleSetupFor(missingCli?: string) {
       ...(connection.ticked.length > 0 ? { ticked: [...connection.ticked] } : {}),
     })),
     agents: [agents.analyst, agents.architect, agents.investigator, agents.reviewer, agents.incidentInvestigator, agents.builder, agents.repoBuilder, agents.codexBuilder],
-    workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask, workflows.investigate].map((workflow) => withAccess(workflow, clis)),
+    workflows: [workflows.emergency, workflows.slowQuery, workflows.planAndBuild, workflows.quickChange, workflows.reviewOnly, workflows.ask, workflows.investigate, workflows.cloudInvestigation, workflows.latencyReview].map((workflow) => withAccess(workflow, clis)),
     health: { git: { ok: true, version: "git version 2.54.0" }, clis, gh: { installed: true, loggedIn: true }, secrets: { ok: true }, config: [] },
   };
 }
@@ -391,6 +455,8 @@ const DONE_WHEN: Readonly<Record<string, readonly string[]>> = {
   [workflows.reviewOnly.id]: ["reviewer approves"],
   [workflows.ask.id]: ["agent finishes"],
   [workflows.investigate.id]: ["agent finishes", "you approve"],
+  [workflows.cloudInvestigation.id]: ["agent finishes", "agent finishes"],
+  [workflows.latencyReview.id]: ["agent finishes"],
 };
 
 /** The workflow's steps with these states and detail lines (a passed step without one says "passed"). */

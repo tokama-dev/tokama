@@ -91,6 +91,14 @@ export interface AiCliAdapter {
   readonly shellOffWarning?: string;
   /** The oldest version that runs everything Tokama asks of it. */
   readonly minimumVersion?: string;
+  /** The company, one word, whose service this CLI's model calls go to (`Anthropic`). Absent: the CLI runs a model on this machine, so it sends results nowhere. */
+  readonly provider?: string;
+  /**
+   * Whether a call's environment or the person's own CLI config can send the model calls somewhere else than
+   * `provider` (a base URL variable, a model provider in the config). Then no company is named for it.
+   * `env`: the extra variables the person gave this CLI's agents. `ownSetup`: the agents load the person's own config.
+   */
+  readonly routed?: (context: { readonly env: Readonly<Record<string, string>>; readonly ownSetup: boolean }) => boolean;
   /** The folders and files of the person's own setup this CLI reads when the agents use it, written with `~`: `~/.claude/`. Absent: none. */
   readonly ownSetupPaths?: readonly string[];
   /** Absent: this CLI cannot run agents yet, so `collectAiCliAdapters` leaves the adapter out and the engine lists the CLI as not supported. */

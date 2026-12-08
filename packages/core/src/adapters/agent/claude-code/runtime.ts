@@ -9,8 +9,8 @@ import type { AgentCallErrorKind, AgentCallEvent, AgentCallProblem, TokenUsage }
 import { buildArgs, userMessage } from "./args.js";
 import { classifyFailure, createStreamParser, type StreamParser, type StreamState } from "./stream.js";
 import { CLAUDE_CODE_COMMAND } from "./command.js";
-import { scrubValues } from "../../../kernel/text/index.js";
-import { readMcpServers, sweepMcpConfigs, writeMcpConfig } from "./mcp-servers.js";
+import { scrubValues, withJsonForms } from "../../../kernel/text/index.js";
+import { connectionServers, newCallPrefix, readMcpServers, sweepMcpConfigs, writeMcpConfig } from "./mcp-servers.js";
 import { UPDATE_COMMAND } from "./version.js";
 
 export interface ClaudeCodeOptions {
@@ -91,10 +91,31 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       }
       const command = start.command;
       // The servers of an agent with a shell whose MCP switch is on, in a file of this call that goes when the call ends.
-      const read = mcpOn(limits) && request.plain !== true && options.runDir !== undefined ? await readMcpServers({ globalFile: globalFile({ ...options.extraEnv?.(), ...options.env }), cwd: request.cwd, repoPath: request.repoPath, repoMcp: request.repoMcp }) : undefined;
-      const mcp = read === undefined || options.runDir === undefined ? undefined : writeMcpConfig(options.runDir, read.servers);
+      const mayUseMcp = mcpOn(limits) && request.plain !== true && options.runDir !== undefined;
+      const wanted = request.connections ?? [];
+      // Defence in depth: the workflow refuses a step with connections and no MCP switch earlier. A call that cannot carry them never starts, and nothing is written.
+      if (wanted.length > 0 && !mayUseMcp) {
+        yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: "This step has connections, but its agent cannot use them here: Claude Code needs the shell and the MCP switch on, and the call must not be a plain one.", errorKind: "crash" };
+        return;
+      }
+      // A connection's server is named with a random word of this call in front: no allow rule written before the call (the person's, the repo's) can name it, so only the ticked tools are allowed.
+      const handed = connectionServers(wanted, newCallPrefix());
+      if (!handed.ok) {
+        yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: handed.error, errorKind: "crash" };
+        return;
+      }
+      const read = mayUseMcp && options.runDir !== undefined ? await readMcpServers({ globalFile: globalFile({ ...options.extraEnv?.(), ...options.env }), cwd: request.cwd, repoPath: request.repoPath, repoMcp: request.repoMcp }) : undefined;
+      // A server of the person's own with a connection's id is left out: the connection's tools are the only ones under that name.
+      const connectionIds = new Set(Object.values(handed.value.ids));
+      const ownServersLeftOut = Object.keys(read?.servers ?? {}).filter((name) => connectionIds.has(name));
+      const ownServers = Object.fromEntries(Object.entries(read?.servers ?? {}).filter(([name]) => !ownServersLeftOut.includes(name)));
+      const mcp = options.runDir === undefined ? undefined : writeMcpConfig(options.runDir, { ...ownServers, ...handed.value.servers }, handed.value.secrets);
+      if (mcp === undefined && Object.keys(handed.value.servers).length > 0) {
+        yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: "Tokama could not write the connections' private config file for this call.", errorKind: "crash" };
+        return;
+      }
       const repoServersSkipped = read?.skipped ?? [];
-      const args = buildArgs(request, { ...(customHome !== undefined && { tokamaHome: customHome }), closedDirs, ownSetup, ...(mcp !== undefined && { mcp: { configFile: mcp.path, servers: mcp.servers } }) });
+      const args = buildArgs(request, { ...(customHome !== undefined && { tokamaHome: customHome }), closedDirs, ownSetup, ...(mcp !== undefined && { mcp: { configFile: mcp.path, servers: mcp.servers.filter((name) => !Object.hasOwn(handed.value.servers, name)), connections: handed.value.tools, deniedTools: handed.value.denied } }) });
       if (!args.ok) {
         mcp?.remove();
         yield { type: "end", outcome: "failed", usage: NO_TOKENS, error: args.error, errorKind: "crash" };
@@ -110,13 +131,21 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
       const stop = new AbortController();
       let grace: TimerHandle | undefined;
       const events = createAsyncQueue<AgentCallEvent>();
-      const parser = createStreamParser(request.cwd, undefined, new Set(mcp?.servers));
+      // The connections' values, in each form, leave every text of the parser, an error included, before anything is cut.
+      const secretForms = withJsonForms(handed.value.secrets);
+      const parser = createStreamParser(request.cwd, undefined, new Set(mcp?.servers), secretForms);
       const stderr: string[] = [];
       let wrongMode = false;
+      // The random server name of a connection is the call's own: the records and logs get the connection's id.
+      const publicEvent = (event: AgentCallEvent): AgentCallEvent => {
+        if (event.type !== "tool_call" || event.server === undefined) return event;
+        const id = handed.value.ids[event.server];
+        return id === undefined ? event : { ...event, server: id, name: `mcp__${id}__${event.name.slice(`mcp__${event.server}__`.length)}` };
+      };
       const onLine = (line: string, cut?: boolean) => {
         // A cut line is only the start of a JSON event: unreadable, not data.
         if (cut) return;
-        parser.line(line).forEach(events.push);
+        parser.line(line).map(publicEvent).forEach(events.push);
         const state = parser.state();
         if (grace === undefined && state.result !== undefined) grace = clock.setTimeout(() => stop.abort(), resultGraceMs);
         // Tokama asks for dontAsk and nothing else. Another mode means a wrapper or a setting added a flag: the call stops before the model runs a tool.
@@ -134,7 +163,7 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
           sweepOrphans: true,
           timeoutMs,
           signal: AbortSignal.any([signal, stop.signal]),
-          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, access: { shell: limits.shell, web: limits.web }, ...(passed.length > 0 && { envNames: passed }), ...(repoServersSkipped.length > 0 && { repoServersSkipped: [...repoServersSkipped] }) }),
+          onSpawn: (pid) => events.push({ type: "started", pid, ownSetup, access: { shell: limits.shell, web: limits.web }, ...(passed.length > 0 && { envNames: passed }), ...(repoServersSkipped.length > 0 && { repoServersSkipped: [...repoServersSkipped] }), ...(ownServersLeftOut.length > 0 && { ownServersLeftOut }) }),
           stdout: { onLine },
           stderr: {
             onLine: (line) => {
@@ -146,10 +175,11 @@ export function createClaudeCodeRuntime(options: ClaudeCodeOptions = {}): AgentR
         .then(
           (result) => {
             const end = endEvent(result, parser, stderr.join("\n"), signal, timeoutMs, request.cwd, !ownSetup && request.plain !== true);
-            // The CLI may repeat a bad definition in its error: the servers' own values never leave the call.
-            return { ...(end.error !== undefined && mcp !== undefined ? { ...end, error: scrubValues(end.error, mcp.secrets) } : end), ...sweepFields(result) };
+            // The CLI may repeat a bad definition in its error: the servers' own values never leave the call. The call's random server names go back to the connection ids.
+            const named = end.error === undefined ? end : { ...end, error: Object.entries(handed.value.ids).reduce((text, [name, id]) => text.split(name).join(id), end.error) };
+            return { ...(named.error !== undefined && mcp !== undefined ? { ...named, error: scrubValues(named.error, mcp.secrets) } : named), ...sweepFields(result) };
           },
-          (error: unknown) => failed(parser.state(), `the call failed: ${String(error)}`, "crash"),
+          (error: unknown) => failed(parser.state(), parser.scrub(`the call failed: ${String(error)}`), "crash"),
         )
         .then((end) => {
           events.push(end);

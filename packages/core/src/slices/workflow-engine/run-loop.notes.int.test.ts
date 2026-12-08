@@ -4,7 +4,7 @@ import type { Agent } from "../config/index.js";
 import { itemRisk } from "./item-risk.js";
 import { noteRecords } from "./notes.js";
 import { VERDICT_RULE } from "./verdict.js";
-import { agent, AGENTS, engine, FIXED, item, openDecision, QUIET_CHECKED, SLOW, start, useRunLoopFixture, workflow } from "./testing/run-loop-fixture.js";
+import { agent, AGENTS, engine, FIXED, item, NORTHWIND_LOGS, northwindLogs, openDecision, QUIET_CHECKED, SLOW, start, useRunLoopFixture, withMcp, workflow } from "./testing/run-loop-fixture.js";
 import { edits, fakeRuntime, says } from "./testing/fake-runtime.js";
 
 // The engineer's notes: a note typed at plan approval reaches the step that builds and the one that
@@ -162,16 +162,17 @@ describe("run loop: the engineer's notes", () => {
     expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked_reviewed"] });
   });
 
-  it("a cloud reviewer gets the note but not the NOTE line of a step that has results from connections; a local reviewer still gets it", SLOW, async () => {
-    const cloud: Record<string, Agent> = { ...agents, reviewer: { ...agent("reviewer", false), cliId: "claude-code" } };
+  it("a cloud reviewer gets the note and the NOTE line of a step that has results from a connection while its Local AI only switch is off; with it on the item does not start", SLOW, async () => {
+    const mcp = { builder: withMcp(AGENTS["builder"]!) };
+    const cloud: Record<string, Agent> = { ...agents, ...mcp, reviewer: { ...agent("reviewer", false), cliId: "claude-code" } };
     const connected = { ...QUIET_CHECKED, name: "Build it", connections: [{ connectionId: "northwind-logs", access: "query" }] };
     const steps = [{ id: "plan", agentId: "architect", doneWhen: "you approve", maxAttempts: 3 }, connected, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", data: "repo-and-diff" }];
     const uses = { uses: { repos: { picked: "edit", named: [] }, connections: [{ connectionId: "northwind-logs", access: "query" }] } };
-    const reviewPromptWith = async (roster: Record<string, Agent>) => {
+    const reviewPromptWith = async (roster: Record<string, Agent>, connections = NORTHWIND_LOGS) => {
       const architect = fakeRuntime([says("Plan.\nHEADLINE: Plan one."), says("Plan.\nHEADLINE: Plan two.")]);
       const builder = fakeRuntime([edits(FIXED, built(kept("app.txt:1", "Order 4411 is left out of the total.")))]);
       const reviewer = fakeRuntime([says(approves(kept("app.txt:1")))]);
-      const loop = engine(builder, { agent: (_repo, id) => roster[id], runtime: (a) => (a.id === "architect" ? architect : a.id === "reviewer" ? reviewer : builder) });
+      const loop = engine(builder, { connections, agent: (_repo, id) => roster[id], runtime: (a) => (a.id === "architect" ? architect : a.id === "reviewer" ? reviewer : builder) });
       const id = await start(loop, workflow(steps, uses));
       const resolved = await loop.resolveDecision(id, openDecision(id)!.id, "request_changes", NOTE);
       if (!resolved.ok) throw new Error(resolved.error.message);
@@ -184,10 +185,10 @@ describe("run loop: the engineer's notes", () => {
     };
     const toCloud = await reviewPromptWith(cloud);
     expect(toCloud).toContain(`Note 1 (given at plan):\n${NOTE}`);
-    expect(toCloud).not.toContain("Build it wrote");
-    expect(toCloud).not.toContain("wrote: NOTE:");
-    expect(toCloud).not.toContain("Order 4411");
-    const toLocal = await reviewPromptWith(agents);
+    expect(toCloud).toContain("Build it wrote: NOTE: 1 | kept | app.txt:1 | Order 4411 is left out of the total.");
+    // With the switch on, the cloud reviewer gets the notes block, which can carry the step's words: the item is not started.
+    await expect(reviewPromptWith(cloud, northwindLogs(true))).rejects.toThrow("'Northwind logs' is set to Local AI only, and the step 'review' runs on");
+    const toLocal = await reviewPromptWith({ ...agents, ...mcp });
     expect(toLocal).toContain("Build it wrote: NOTE: 1 | kept | app.txt:1 | Order 4411 is left out of the total.");
   });
 

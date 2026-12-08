@@ -276,12 +276,9 @@ finish: [findings]
     ]);
   });
 
-  it("refuses a cloud step with connections, and connections the workflow does not list", async () => {
+  it("refuses connections the workflow does not list, on a cloud step too", async () => {
     const text = edit("    data: repo-and-diff\n  - id: review", "    data: repo-and-diff\n    uses: { connections: { app-insigts: read } }\n  - id: review");
-    expect(await problems(text)).toEqual([
-      { line: 16, message: 'Step "build" runs on "builder", a cloud agent, and cloud steps cannot use connections. Remove them or use a local agent.' },
-      { line: 16, message: 'Step "build" uses connection "app-insigts", which the workflow does not list in uses.connections.' },
-    ]);
+    expect(await problems(text)).toEqual([{ line: 16, message: 'Step "build" uses connection "app-insigts", which the workflow does not list in uses.connections.' }]);
   });
 
   it("refuses a missing instructions file", async () => {
@@ -610,11 +607,8 @@ ${cloud}finish: [commit]
   const cloudStep = (data: string, extra: string, instructions = "Fix it.") =>
     `  - id: fix\n    name: Fix\n    agent: builder\n    instructions: ${instructions}\n    data: ${data}\n${extra}`;
 
-  it("refuses seeing a step with connection results, directly or through another step", async () => {
-    expect(await teamProblems(investigate(cloudStep("repo-and-diff", "    sees: [query, dig, plain]\n")))).toEqual([
-      'Step "fix" sends the repo to a cloud agent with no summary to approve, so it cannot see "query", which has results from connections. Use data: summary-after-approval.',
-      'Step "fix" sends the repo to a cloud agent with no summary to approve, so it cannot see "dig", which has results from connections. Use data: summary-after-approval.',
-    ]);
+  it("accepts seeing a step with connection results, directly or through another step", async () => {
+    expect(await teamProblems(investigate(cloudStep("repo-and-diff", "    sees: [query, dig, plain]\n")))).toEqual([]);
   });
 
   it("allows it with summary-after-approval, which the engineer reads first", async () => {
@@ -706,7 +700,23 @@ describe("connection access", () => {
 
   it("refuses it in a step's connections, and suggests the close word", async () => {
     const text = steps(step("build", "local", "    uses: { connections: { data: wrte } }\n")).replace("  repos: edit", "  repos: edit\n  connections: { data: read }");
-    expect(await teamProblems(text)).toEqual(['Step "build": connection "data" must be read or write. Did you mean "write"?']);
+    expect(await teamProblems(text)).toEqual(['Step "build": connection "data" must be read, write or { tools: [...] }. Did you mean "write"?']);
+  });
+
+  const agentStep = (use: string) => steps(step("build", "local", `    uses: { connections: { data: ${use} } }\n`)).replace("  repos: edit", "  repos: edit\n  connections: { data: write }");
+
+  it("refuses write on an agent step: an agent never calls a write tool", async () => {
+    expect(await teamProblems(agentStep("write"))).toEqual(['Step "build" asks for write access to connection "data". An agent never calls a write tool. Use a run: step for the change.']);
+  });
+
+  it("takes a step's own list of tools, and keeps it in the record with read access", async () => {
+    const workflow = await teamRecord(agentStep("{ tools: [query, tail] }"));
+    expect(workflow.steps[0]?.connections).toEqual([{ connectionId: "data", access: "read", tools: ["query", "tail"] }]);
+  });
+
+  it("refuses a step's connections when its agent has no MCP, naming the switch", async () => {
+    const result = await validate(agentStep("read"), new Map([["local", { cloud: false, noMcp: "mcp" as const }], ["builder", { cloud: true }], ["reviewer", { cloud: true }]]));
+    expect(result.ok ? [] : result.error.map((p) => p.message)).toEqual([expect.stringContaining("has its MCP switch off")]);
   });
 
   it.each(["read", "write"])("accepts %s and keeps it in the record", async (access) => {

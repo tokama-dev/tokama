@@ -8,9 +8,11 @@ import { createMemorySecretStore, type SecretStore } from "../../kernel/secrets/
 import type { Connector, ConnectorTarget, ToolInfo } from "../../kernel/ports/index.js";
 import {
   addConnection,
+  connectionTarget,
   editConnection,
   listConnections,
   loadConnections,
+  recordSentTo,
   removeConnection,
   setConnectionTools,
   summariesOf,
@@ -337,5 +339,63 @@ describe("testConnection and ticks", () => {
     await addConnection(options, { id: "orders-db", ...stdio() });
     const tested = await testConnection({ ...options, connect: connector(() => [{ name: "query", description: "<b>bold</b> & more" }]) }, "orders-db");
     expect(tested.ok && tested.value.connection.tools[0]?.description).toBe("<b>bold</b> & more");
+  });
+});
+
+describe("sent_to", () => {
+  const sentToOf = async (id: string) => {
+    const loaded = await loadConnections(home);
+    return loaded.ok ? (summariesOf(loaded.value.entries).find((entry) => entry.id === id)?.sentTo ?? []) : undefined;
+  };
+
+  it("keeps each AI service once, in the file, and shows it in the summary after the file is read again", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio() });
+    expect(await sentToOf("orders-db")).toEqual([]);
+    for (const key of ["Anthropic", "Anthropic", "routed:codex-cli"]) expect((await recordSentTo(options, "orders-db", key)).ok).toBe(true);
+    expect(await sentToOf("orders-db")).toEqual(["Anthropic", "routed:codex-cli"]);
+    expect(file()).toContain("sent_to:");
+    expect(file()).not.toContain(MARKER);
+  });
+
+  it("changes nothing else of the entry and stores no secret", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio({ account: "read-only", localAiOnly: true }) });
+    const before = await loadConnections(home);
+    await recordSentTo(options, "orders-db", "Anthropic");
+    const after = await loadConnections(home);
+    if (!before.ok || !after.ok) throw new Error("the file did not load");
+    expect(after.value.entries[0]).toEqual({ ...before.value.entries[0], sent_to: ["Anthropic"] });
+    expect(await has("orders-db", "e-api-key")).toBe(true);
+    expect(file()).not.toContain(MARKER);
+  });
+
+  it("keeps the last twenty services", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio() });
+    for (let i = 0; i < 25; i++) await recordSentTo(options, "orders-db", `routed:cli-${i}`);
+    const kept = await sentToOf("orders-db");
+    expect(kept).toHaveLength(20);
+    expect(kept?.at(-1)).toBe("routed:cli-24");
+  });
+
+  it("is refused for an id that is not there, and survives an edit of the connection", async () => {
+    expect((await recordSentTo(options, "nope", "Anthropic")).ok).toBe(false);
+    await addConnection(options, { id: "orders-db", ...stdio() });
+    await recordSentTo(options, "orders-db", "Anthropic");
+    expect((await editConnection(options, "orders-db", stdio({ name: "Postgres · Northwind prod 2" }))).ok).toBe(true);
+    expect(await sentToOf("orders-db")).toEqual(["Anthropic"]);
+  });
+});
+
+describe("connectionTarget", () => {
+  it("hands over the server with its secret values, and says in one sentence what is missing", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio() });
+    const target = await connectionTarget(options, "orders-db");
+    expect(target.ok && target.value).toMatchObject({ transport: "stdio", command: "orders-mcp", args: ["--read"], env: { LOG_LEVEL: "info" } });
+    expect(target.ok && target.value.secrets["API_KEY"]?.reveal()).toBe(MARKER);
+    const unknown = await connectionTarget(options, "nope");
+    expect(!unknown.ok && unknown.error).toBe("The connection 'nope' is not set up on this computer.");
+    await secrets.delete({ connectionId: "orders-db", key: "e-api-key" });
+    const missing = await connectionTarget(options, "orders-db");
+    expect(!missing.ok && missing.error).toContain("is not in the OS secret store");
+    expect(JSON.stringify(missing)).not.toContain(MARKER);
   });
 });

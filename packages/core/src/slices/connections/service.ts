@@ -83,6 +83,7 @@ export function summariesOf(entries: readonly ConnectionEntry[]): ConnectionSumm
     ...(entry.account === undefined ? {} : { account: entry.account }),
     ...(entry.local_ai_only === true ? { localAiOnly: true as const } : {}),
     ...((entry.ticked ?? []).length > 0 ? { ticked: [...(entry.ticked ?? [])] } : {}),
+    ...((entry.sent_to ?? []).length > 0 ? { sentTo: [...(entry.sent_to ?? [])] } : {}),
   }));
 }
 
@@ -318,6 +319,8 @@ export async function editConnection(options: ConnectionsOptions, id: string, in
     ...(keepListing && current.tools !== undefined ? { tools: current.tools } : {}),
     ...(keepListing && current.ticked !== undefined && current.ticked.length > 0 ? { ticked: current.ticked } : {}),
     ...(keepListing && current.tested !== undefined ? { tested: current.tested } : {}),
+    // What went to an AI service before stays recorded, whatever is edited.
+    ...(current.sent_to !== undefined ? { sent_to: current.sent_to } : {}),
   });
   const written = await writeConnections(file.value.path, doc);
   if (!written.ok) {
@@ -456,5 +459,46 @@ export async function testConnection(options: TestOptions, id: string): Promise<
     return view.ok ? ok({ connection: view.value, gone }) : view;
   };
   return (options.exclusive ?? ((change) => change()))(save);
+}
+
+// ---- for the run loop ----
+
+/**
+ * The server of a connection with its secret values read from the OS secret store, to hand to one agent call.
+ * An `Err` is one plain sentence that names the connection and never a value.
+ */
+export async function connectionTarget(options: ConnectionsOptions, id: string): Promise<Result<ConnectorTarget, string>> {
+  const file = await readFile(options);
+  if (!file.ok) return err(file.error.message);
+  const entry = file.value.entries.find((candidate) => candidate.id === id);
+  if (entry === undefined) return err(`The connection '${id}' is not set up on this computer.`);
+  const keys = keysOf(entry);
+  const secrets: Record<string, Secret> = {};
+  for (const name of secretNamesOf(entry)) {
+    const got = await options.secrets.get(refOf(id, keys.get(name) ?? ""));
+    if (!got.ok) return err(got.error.code === "not_found" ? `The secret '${name}' of '${entry.name}' is not in the OS secret store. Edit the connection and enter it again.` : `The secret '${name}' of '${entry.name}' could not be read: ${storeReason(got.error.message)}`);
+    secrets[name] = got.value;
+  }
+  return ok(entry.transport === "stdio" ? { transport: "stdio", command: entry.command, args: entry.args ?? [], env: entry.env ?? {}, secrets } : { transport: "http", url: entry.url, secrets });
+}
+
+/**
+ * Keeps in `sent_to` that results of the connection went to an AI service (`key` is a company word or
+ * `routed:<cli>`). Idempotent, and nothing else of the entry changes. Runs one at a time with the other changes when `exclusive` is given.
+ */
+export async function recordSentTo(options: ConnectionsOptions & { readonly exclusive?: <T>(change: () => Promise<T>) => Promise<T> }, id: string, key: string): Promise<Result<void, ConnectionsError>> {
+  const write = async (): Promise<Result<void, ConnectionsError>> => {
+    const file = await readFile(options);
+    if (!file.ok) return file;
+    const current = file.value.entries.find((entry) => entry.id === id);
+    if (current === undefined) return refused("not_found", `No connection has the id '${id}'.`);
+    if ((current.sent_to ?? []).includes(key)) return ok(undefined);
+    const doc = editableDocument(file.value);
+    const place = entryNode(file.value, doc, id);
+    if (place === undefined) return refused("invalid_config", `${CONNECTIONS_FILE} has no connections list.`);
+    syncMap(doc, place.map, { ...current, sent_to: [...(current.sent_to ?? []), key].slice(-20) });
+    return writeConnections(file.value.path, doc);
+  };
+  return (options.exclusive ?? ((change) => change()))(write);
 }
 

@@ -10,6 +10,7 @@
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   MAX_SKIPPED_SERVERS,
+  MAX_ATTEMPT_CONNECTIONS,
   MAX_USED_SERVERS,
   STORED_ITEM_SCHEMA_VERSION,
   type AttemptRecord,
@@ -215,6 +216,25 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       // The first call of a server only: a repeat adds nothing, and a name past the cap is not kept.
       const servers = (running.servers ??= []);
       if (!servers.includes(event.server) && servers.length < MAX_USED_SERVERS) servers.push(event.server);
+      break;
+    }
+
+    case "connections_given": {
+      const running = runningAttempt(must(step), event.attempt);
+      if (running === undefined) return fail(`attempt ${event.attempt} of ${event.stepId} is not running`);
+      // A second call of the attempt (a session that did not continue) names the same connections again: each is kept once, with its counts.
+      const kept = (running.connections ??= []);
+      for (const given of event.connections) if (!kept.some((one) => one.connectionId === given.connectionId) && kept.length < MAX_ATTEMPT_CONNECTIONS) kept.push({ connectionId: given.connectionId, ...(given.sentTo !== undefined && { sentTo: given.sentTo }), ...(given.given === false && { given: false as const }), calls: 0 });
+      break;
+    }
+
+    case "connection_calls": {
+      const running = runningAttempt(must(step), event.attempt);
+      if (running === undefined) return fail(`attempt ${event.attempt} of ${event.stepId} is not running`);
+      for (const counted of event.calls) {
+        const one = running.connections?.find((kept) => kept.connectionId === counted.connectionId);
+        if (one !== undefined) one.calls += counted.calls;
+      }
       break;
     }
 

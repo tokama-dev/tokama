@@ -9,7 +9,7 @@ import { loadBuiltins } from "../workflows/index.js";
 import { createWorktree } from "../worktrees/index.js";
 import type { RunLoop } from "./index.js";
 import { after, type Behavior, crashes, edits, editsThenCrashes, editsThenHangs, fakeRuntime, hangs, loops, says, saysInSession } from "./testing/fake-runtime.js";
-import { advanceClock, agent, AGENTS, answer, BUILD_CHECKED, clock, engine, FIXED, git, HOST, item, openDecision, plain, plainWith, QUIET_CHECKED, repo, root, setRepo, setStore, SLOW, start, type StepInput, store, story, tokamaHome, useRunLoopFixture, WRONG, workflow, worktreeDir } from "./testing/run-loop-fixture.js";
+import { advanceClock, agent, AGENTS, answer, BUILD_CHECKED, clock, engine, FIXED, git, HOST, item, NORTHWIND_LOGS, northwindLogs, openDecision, plain, plainWith, QUIET_CHECKED, repo, root, setRepo, setStore, SLOW, start, type StepInput, store, story, tokamaHome, useRunLoopFixture, withMcp, WRONG, workflow, worktreeDir } from "./testing/run-loop-fixture.js";
 
 // The run loop's counters, protection of the repo, review fixes, an attempt that changed nothing, and the built-in Investigate incident workflow.
 
@@ -682,25 +682,56 @@ describe("run loop: protection", () => {
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "review", detail: expect.stringContaining("same agent") });
   });
 
-  it("refuses a reviewer's words for a cloud builder when the reviewer sees connection results", SLOW, async () => {
+  describe("a reviewer that sees connection results, and a cloud builder it sends back", () => {
     const cloud: Agent = { ...agent("cloud-builder"), cliId: "claude-code", model: "haiku" };
-    const agents: Record<string, Agent> = { ...AGENTS, "cloud-builder": cloud, logs: agent("logs", false) };
-    const builder = fakeRuntime([edits(FIXED)]);
-    const reviewer = fakeRuntime([says("Log line: CUSTOMER_SECRET_123\nVERDICT: changes")]);
-    const logs = fakeRuntime([says("Found CUSTOMER_SECRET_123 in the logs.")]);
-    const loop = engine(builder, { agent: (_r, id) => agents[id], runtime: (a) => (a.id === "reviewer" ? reviewer : a.id === "logs" ? logs : builder) });
+    const agents: Record<string, Agent> = { ...AGENTS, "cloud-builder": cloud, logs: withMcp(agent("logs", false)) };
     const uses = [{ connectionId: "northwind-logs", access: "read" }];
-    const tpl = workflow(
-      [
-        { id: "logs", agentId: "logs", connections: uses },
-        { id: "build", agentId: "cloud-builder", data: "repo-and-diff", maxAttempts: 2 },
-        { id: "review", agentId: "reviewer", sees: ["logs"], doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2 },
-      ],
-      { uses: { repos: { picked: "edit", named: [] }, connections: uses } },
-    );
-    const id = await start(loop, tpl);
-    expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringContaining("results from connections") });
-    expect(builder.calls).toHaveLength(1);
+    const tpl = () =>
+      workflow(
+        [
+          { id: "logs", agentId: "logs", connections: uses },
+          { id: "build", agentId: "cloud-builder", data: "repo-and-diff", maxAttempts: 2 },
+          { id: "review", agentId: "reviewer", sees: ["logs"], doneWhen: "reviewer approves", ifChangesRequested: { action: "back", stepId: "build" }, maxAttempts: 2 },
+        ],
+        { uses: { repos: { picked: "edit", named: [] }, connections: uses } },
+      );
+    const runtimes = (reviewer: AgentRuntime, builder: AgentRuntime, logs: AgentRuntime) => (a: Agent) => (a.id === "reviewer" ? reviewer : a.id === "logs" ? logs : builder);
+
+    it("does not start while the connection's Local AI only switch is on: the cloud builder gets the notes block, which can carry its words", SLOW, async () => {
+      const builder = fakeRuntime([edits(FIXED)]);
+      const loop = engine(builder, { connections: northwindLogs(true), agent: (_r, id) => agents[id], runtime: runtimes(fakeRuntime([says("x")]), builder, fakeRuntime([says("x")])) });
+      const started = await loop.startItem({ workflow: tpl(), repoId: repo.id, text: "Fix the app\nIt is broken." });
+      expect(started).toMatchObject({ ok: false, error: { message: expect.stringContaining("is set to Local AI only, and the step 'build' runs on") } });
+      expect(builder.calls).toHaveLength(0);
+    });
+
+    it("gives the reviewer's words to the cloud builder while the switch is off", SLOW, async () => {
+      const builder = fakeRuntime([edits(FIXED), edits(FIXED)]);
+      const reviewer = fakeRuntime([says("Log line: CUSTOMER_SECRET_123\nVERDICT: changes"), says("Fine.\nVERDICT: approve")]);
+      const logs = fakeRuntime([says("Found CUSTOMER_SECRET_123 in the logs.")]);
+      const loop = engine(builder, { connections: NORTHWIND_LOGS, agent: (_r, id) => agents[id], runtime: runtimes(reviewer, builder, logs) });
+      await start(loop, tpl());
+      expect(builder.calls).toHaveLength(2);
+      expect(builder.calls[1]!.request.prompt).toContain("CUSTOMER_SECRET_123");
+    });
+
+    it("refuses the reviewer's words for the cloud builder when the switch was turned on while the reviewer ran", SLOW, async () => {
+      let on = false;
+      const port = { ...NORTHWIND_LOGS, list: async () => (await NORTHWIND_LOGS.list()).map((one) => ({ ...one, localAiOnly: on })) };
+      const builder = fakeRuntime([edits(FIXED)]);
+      const reviewer = fakeRuntime([
+        async function* (call) {
+          on = true;
+          yield* says("Log line: CUSTOMER_SECRET_123\nVERDICT: changes")(call);
+        },
+      ]);
+      const logs = fakeRuntime([says("Found CUSTOMER_SECRET_123 in the logs.")]);
+      const loop = engine(builder, { connections: port, agent: (_r, id) => agents[id], runtime: runtimes(reviewer, builder, logs) });
+      const id = await start(loop, tpl());
+      // The switch's own sentence, as on every route: the connection by name, the step, and what to do.
+      expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringMatching(/^'.+' is set to Local AI only, and the step 'build' runs on .+\. Give the step a local agent, or turn the switch off in Settings › Connections\.$/) });
+      expect(builder.calls).toHaveLength(1);
+    });
   });
 });
 

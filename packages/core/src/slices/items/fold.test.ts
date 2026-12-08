@@ -867,6 +867,8 @@ describe("folding a whole log on one working copy", () => {
       { type: "check_result", stepId: BUILD, attempt: 1, command: "pnpm test", exitCode: 0, passed: true },
       { type: "processes_stopped", stepId: BUILD, attempt: 1, during: "agent", count: 1, names: ["node"] },
       { type: "server_used", stepId: BUILD, attempt: 1, server: "sql" },
+      { type: "connections_given", stepId: BUILD, attempt: 1, connections: [{ connectionId: "sql" as never, sentTo: "Anthropic" }] },
+      { type: "connection_calls", stepId: BUILD, attempt: 1, calls: [{ connectionId: "sql" as never, calls: 3 }] },
       { type: "repo_servers_skipped", stepId: BUILD, attempt: 1, servers: [{ name: "metrics", reason: "off" }] },
       { type: "decision_opened", decisionId, kind: "run_failure", stepId: BUILD, choices: [{ id: "stop", label: "Stop" }] },
       { type: "decision_resolved", decisionId, choice: "stop" },

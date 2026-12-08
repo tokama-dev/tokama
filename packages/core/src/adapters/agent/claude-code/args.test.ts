@@ -166,6 +166,33 @@ describe("Claude Code args, agent step", () => {
       }
     });
 
+    it("allow each tool of a connection by name, one by one, and never the whole server", () => {
+      const mcp = { configFile: "/run/tokama/mcp-x/config.json", servers: ["sql"], connections: { "northwind-prod": ["list_orders", "get.order-1"], tickets: ["search"] } };
+      const argv = args(request({ ...FULL, mcp: true }), { mcp });
+      const allowed = list(argv, "--allowedTools");
+      expect(allowed).toEqual(expect.arrayContaining(["mcp__sql", "mcp__northwind-prod__list_orders", "mcp__northwind-prod__get.order-1", "mcp__tickets__search"]));
+      expect(allowed).not.toContain("mcp__northwind-prod");
+      expect(allowed).not.toContain("mcp__tickets");
+      expect(argv).toContain("--strict-mcp-config");
+      expect(argv).toContain("--mcp-config=/run/tokama/mcp-x/config.json");
+    });
+
+    it("deny the MCP resource tools when the call has a connection, and each tool of it that is not allowed, by the name the call gives the server", () => {
+      const mcp = { configFile: "/run/tokama/mcp-x/config.json", servers: ["sql"], connections: { "tk1a2b3c_northwind-prod": ["list_orders"] }, deniedTools: { "tk1a2b3c_northwind-prod": ["delete_order", "get_order"] } };
+      const argv = args(request({ ...FULL, mcp: true }), { mcp });
+      const denied = list(argv, "--disallowedTools");
+      expect(denied).toEqual(expect.arrayContaining(["ListMcpResourcesTool", "ReadMcpResourceTool", "mcp__tk1a2b3c_northwind-prod__delete_order", "mcp__tk1a2b3c_northwind-prod__get_order"]));
+      expect(list(argv, "--allowedTools")).toContain("mcp__tk1a2b3c_northwind-prod__list_orders");
+      // Deny rules are a flag of their own: they come after the allowed tools, and never name an allowed tool.
+      expect(denied).not.toContain("mcp__tk1a2b3c_northwind-prod__list_orders");
+    });
+
+    it("leave the MCP resource tools alone when the call has servers of the person's own and no connection", () => {
+      const argv = args(request({ ...FULL, mcp: true }), { mcp: { configFile: "/run/tokama/mcp-x/config.json", servers: ["sql"] } });
+      expect(list(argv, "--disallowedTools")).not.toContain("ListMcpResourcesTool");
+      expect(list(argv, "--disallowedTools")).not.toContain("ReadMcpResourceTool");
+    });
+
     it("never reach a step with no shell, or a call that answers from its prompt alone", () => {
       for (const extra of [{ limits: NONE }, { limits: { ...NONE, mcp: true }, plain: true }]) {
         const argv = args(request(extra.limits, "plain" in extra ? { plain: true } : {}), WITH_MCP);

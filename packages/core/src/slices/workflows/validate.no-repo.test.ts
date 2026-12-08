@@ -142,7 +142,7 @@ describe("a workflow that uses no repo", () => {
     ]);
   });
 
-  it("keeps the refusal of a cloud results step that sees results from connections", async () => {
+  it("accepts a cloud results step that sees results from connections", async () => {
     const text = `format: 1
 name: Look into it
 uses:
@@ -161,9 +161,7 @@ steps:
     data: results
 finish: [findings]
 `;
-    expect((await problems(text)).map((p) => p.message)).toEqual([
-      'Step "write" sends the repo to a cloud agent with no summary to approve, so it cannot see "fetch", which has results from connections. Use data: summary-after-approval.',
-    ]);
+    expect((await record(text)).steps.map((step) => step.id)).toEqual(["fetch", "write"]);
   });
 });
 

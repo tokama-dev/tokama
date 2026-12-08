@@ -82,6 +82,8 @@ export const AgentCallEventSchema = z.discriminatedUnion("type", [
     access: CallAccessSchema.optional(),
     /** The MCP servers the repo's own files define that this call left out, by name with the reason; absent when none was left out. */
     repoServersSkipped: z.array(SkippedRepoServerSchema).min(1).max(MAX_SKIPPED_SERVERS).optional(),
+    /** The person's own MCP servers this call left out because a connection of the call has the same name; absent when none. */
+    ownServersLeftOut: z.array(z.string().min(1).max(MAX_SERVER_NAME)).min(1).max(MAX_SKIPPED_SERVERS).optional(),
   }),
   z.strictObject({ type: z.literal("text"), text: z.string() }),
   /**

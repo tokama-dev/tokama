@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { AiCliAdapter } from "../../../kernel/ports/index.js";
 import { claudeCodeLaunch } from "./launch.js";
 import { readRepoMcpFile } from "./mcp-servers.js";
+import { CLAUDE_PROVIDER, claudeRouted } from "./provider.js";
 import { CLAUDE_MODELS } from "./models.js";
 import { readClaudePlanCache, requestClaudePlan } from "./plan-usage.js";
 import { createClaudeCodeRuntime } from "./runtime.js";
@@ -18,6 +19,8 @@ export const claudeCodeAdapter: AiCliAdapter = {
   loginCommand: LOGIN_COMMAND,
   updateCommand: UPDATE_COMMAND,
   ownSetupPaths: ["~/.claude/"],
+  provider: CLAUDE_PROVIDER,
+  routed: claudeRouted,
   createRuntime: (options) => createClaudeCodeRuntime(options),
   repoMcpServers: async ({ repoPath }) => {
     const servers = await readRepoMcpFile(repoPath);

@@ -501,6 +501,18 @@ export async function startEngine(options: EngineOptions): Promise<Result<Engine
           ...(options.runtime !== undefined && { runtime: options.runtime }),
           ownSetup: (cliId) => cliSettings.ownSetup(cliId),
           extraEnv: (cliId) => resolveExtraEnv(cliSettings.extraEnv(cliId), options.agentEnvSource ?? process.env, homedir()).env,
+          // Read at each use, and only then: the store of connections is made below this call.
+          connections: {
+            list: () => connectionStore.runPort().list(),
+            target: (id) => connectionStore.runPort().target(id),
+            recordSentTo: (id, key) => connectionStore.runPort().recordSentTo(id, key),
+          },
+          provider: (agent) => {
+            const adapter = aiCliAdapters.find((candidate) => candidate.id === agent.cliId);
+            if (adapter?.provider === undefined) return undefined;
+            const env = resolveExtraEnv(cliSettings.extraEnv(agent.cliId), options.agentEnvSource ?? process.env, homedir()).env;
+            return { cliId: agent.cliId, cliName: adapter.name, name: adapter.provider, routed: adapter.routed?.({ env, ownSetup: cliSettings.ownSetup(agent.cliId) }) === true };
+          },
           ...(options.recoveryGraceMs !== undefined && { recoveryGraceMs: options.recoveryGraceMs }),
           ...(options.ghCommand !== undefined && { ghCommand: options.ghCommand }),
           ...(options.helpers !== undefined && { helpers: options.helpers }),

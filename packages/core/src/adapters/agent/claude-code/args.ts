@@ -25,9 +25,19 @@ export interface ClaudeArgsOptions {
   /**
    * The MCP servers the call may use: the config file Tokama wrote for it and the servers in it, by name.
    * Absent: the call uses none. A step with a shell never loads the CLI's own MCP files, whatever `ownSetup` says.
+   * `servers` are allowed whole (the person's own); each of `connections` (by name) only by the tools listed, one by one.
    */
-  readonly mcp?: { readonly configFile: string; readonly servers: readonly string[] };
+  readonly mcp?: {
+    readonly configFile: string;
+    readonly servers: readonly string[];
+    readonly connections?: Readonly<Record<string, readonly string[]>>;
+    /** Tools of a connection's stored listing that the call may not use, by the same name as `connections`: each gets a deny rule. */
+    readonly deniedTools?: Readonly<Record<string, readonly string[]>>;
+  };
 }
+
+/** The CLI's own tools that read any MCP server's resources, with no allow rule of their own: a call with connections may not use them, or it could read what the ticked tools do not give. */
+const MCP_RESOURCE_TOOLS = ["ListMcpResourcesTool", "ReadMcpResourceTool"];
 
 /**
  * The argv after the `claude` command for one headless call. The prompt goes to stdin as a
@@ -41,7 +51,8 @@ export interface ClaudeArgsOptions {
  *   own folders, `EnterWorktree`, and by name every tool the step may not use.
  * - `--setting-sources`: only when the person's own setup is off.
  * - `--strict-mcp-config`, with `--mcp-config` when the agent's MCP switch is on: the call's MCP servers
- *   are the ones in Tokama's own file, and each is allowed by name (`mcp__<server>`).
+ *   are the ones in Tokama's own file. The person's own are allowed by server (`mcp__<server>`); a
+ *   connection only tool by tool (`mcp__<id>__<tool>`), never as a whole server.
  *
  * A call that must answer from its prompt alone (`plain`, a helper) gets none of that: it starts
  * restricted, with three read tools, no MCP servers and none of the person's customizations. So does
@@ -95,10 +106,14 @@ export function argGroups(request: AgentCallRequest, options: ClaudeArgsOptions 
 }
 
 function agentPermission(limits: NonNullable<AgentCallRequest["limits"]>, home: string, options: ClaudeArgsOptions): string[] {
-  const allow = [...(limits.shell ? ["Bash"] : []), ...(limits.edit ? ["Edit(./**)"] : []), ...(limits.web ? WEB_TOOLS : []), ...(options.mcp?.servers ?? []).map((name) => `mcp__${name}`)];
+  const allow = [...(limits.shell ? ["Bash"] : []), ...(limits.edit ? ["Edit(./**)"] : []), ...(limits.web ? WEB_TOOLS : []), ...(options.mcp?.servers ?? []).map((name) => `mcp__${name}`), ...Object.entries(options.mcp?.connections ?? {}).flatMap(([id, tools]) => tools.map((tool) => `mcp__${id}__${tool}`))];
   const closed = [home, ...(options.closedDirs ?? []).map(permissionPath)];
+  const hasConnections = Object.keys(options.mcp?.connections ?? {}).length > 0;
   const deny = [
     ...(limits.shell ? GIT_DENIED : ["Bash"]),
+    // Deny wins over every allow rule, the person's own settings included. The server's name is new for each call, so only the tools that are unticked need naming at all; the rest stay unnamed.
+    ...(hasConnections ? MCP_RESOURCE_TOOLS : []),
+    ...Object.entries(options.mcp?.deniedTools ?? {}).flatMap(([id, tools]) => tools.map((tool) => `mcp__${id}__${tool}`)),
     ...closed.flatMap((dir) => [`Read(${dir}/**)`, `Edit(${dir}/**)`]),
     WORKTREE_TOOL,
     ...(limits.edit ? [] : FILE_WRITE_TOOLS),

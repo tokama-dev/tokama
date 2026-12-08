@@ -3,6 +3,7 @@
 // carries its own schema version. The YAML file format that produces it belongs to the workflows
 // slice.
 import { z } from "zod";
+import { MAX_CONNECTION_TOOLS, ToolNameSchema } from "./connections.js";
 import { AgentIdSchema, ConnectionIdSchema, RepoIdSchema, StepIdSchema, WorkflowIdSchema, WorkflowRefSchema, type StepId } from "./ids.js";
 import { DataRuleSchema, DoneWhenSchema } from "./item.js";
 import { InputDefsSchema } from "./workflow-inputs.js";
@@ -26,7 +27,12 @@ export const REFERENCE_PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 export const INPUT_REFERENCE = /^\s*inputs\.([a-z0-9][a-z0-9-]{0,63})\s*$/;
 
 /** A connection a workflow or step may use, with the access it asks for. The file allows read or write; the record keeps text so older records still read. */
-export const ConnectionUseSchema = z.strictObject({ connectionId: ConnectionIdSchema, access: z.string().min(1).max(100) });
+export const ConnectionUseSchema = z.strictObject({
+  connectionId: ConnectionIdSchema,
+  access: z.string().min(1).max(100),
+  /** A step only: the ticked tools it narrows the connection to; absent means every ticked tool. */
+  tools: z.array(ToolNameSchema).min(1).max(MAX_CONNECTION_TOOLS).optional(),
+});
 
 const back = z.strictObject({ action: z.literal("back"), stepId: StepIdSchema });
 export const IfFailedSchema = z.discriminatedUnion("action", [
@@ -124,9 +130,10 @@ export type WorkflowRecord = z.output<typeof WorkflowRecordSchema>;
 /**
  * The steps whose results come from connections: steps that use a connection, and steps that see
  * one of those, followed until nothing changes, so a `sees` that points forward cannot hide a chain.
+ * `only` limits it to the connections named (by id).
  */
-export function connectionDerivedSteps(steps: readonly Pick<WorkflowStepDef, "id" | "connections" | "sees">[]): Set<StepId> {
-  const derived = new Set<StepId>(steps.filter((step) => step.connections.length > 0).map((step) => step.id));
+export function connectionDerivedSteps(steps: readonly Pick<WorkflowStepDef, "id" | "connections" | "sees">[], only?: ReadonlySet<string>): Set<StepId> {
+  const derived = new Set<StepId>(steps.filter((step) => step.connections.some((use) => only === undefined || only.has(use.connectionId))).map((step) => step.id));
   for (let grew = true; grew; ) {
     grew = false;
     for (const step of steps) {
