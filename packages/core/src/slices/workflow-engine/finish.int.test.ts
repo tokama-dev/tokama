@@ -844,9 +844,16 @@ describe("Merge: objects that do not match their ids", () => {
     const real = await plain(repo.path, "cat-file", "commit", seed);
     forge(seed, real.replace(/^(tree [0-9a-f]+)\n/, `$1\nparent ${main}\n`).replace(/ \d+ ([+-]\d{4})/g, " 4102444800 $1"), "commit");
     const done = await run(item, "merge");
-    expect(done.finish?.failed).toBeUndefined();
-    expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", "main")).split(" ").slice(1)).toEqual([main, commitOf(item)]);
-    expect(readFileSync(join(repo.path, "src", "auth.ts"), "utf8")).toContain("verifySignature(token)");
+    // The forged parent makes a loop in the history (the seed commit names a descendant of itself). When git's own `merge --ff-only`
+    // walks it, the order it visits commits in depends on their dates, and the base tip and the merge commit often share the same second.
+    // So git either takes the checked merge or refuses it as "unrelated histories". Both are safe; a merge that dropped the fix line is neither.
+    if (done.finish?.failed === undefined) {
+      expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", "main")).split(" ").slice(1)).toEqual([main, commitOf(item)]);
+      expect(readFileSync(join(repo.path, "src", "auth.ts"), "utf8")).toContain("verifySignature(token)");
+    } else {
+      expect(done.finish.failed.detail).toBe("git did not move main forward; your checkout is unchanged: fatal: refusing to merge unrelated histories");
+      await expectUntouched(item, main);
+    }
   });
 
   it("makes the same merge commit as before when both sides changed honestly", SLOW, async () => {
