@@ -1020,6 +1020,28 @@ describe("API on a real repo", () => {
     expect(refused).toMatchObject({ ok: false, error: { message: expect.stringContaining("remote.origin.pushurl") } });
   });
 
+  it("blockPush fails when the config.worktree git copied ends in an open line, which would swallow the block that is appended", SLOW, async () => {
+    await plain(repo, "remote", "add", "origin", "https://example.com/x.git");
+    await plain(repo, "config", "extensions.worktreeConfig", "true");
+    // The last line continues on the next line, and there is no line break after it.
+    write(join(repo, ".git", "config.worktree"), "[probe]\n\tkey = value \\");
+    const worktree = join(root, "wt-open");
+    value(await git.worktreeAdd(repo, worktree, "item-open", "HEAD"));
+    // Control: git copied the file as it is.
+    expect(readFileSync(join(repo, ".git", "worktrees", "wt-open", "config.worktree"), "utf8")).toBe("[probe]\n\tkey = value \\");
+    expect(await git.blockPush(repo, worktree)).toMatchObject({ ok: false, error: { message: expect.stringContaining("does not read back") } });
+  });
+
+  it("blockPush refuses a push URL in the worktree's file that is not one of the URLs of the shared config, even when the shared config has one", SLOW, async () => {
+    await plain(repo, "remote", "add", "origin", "https://example.com/x.git");
+    await plain(repo, "config", "remote.origin.pushurl", "https://example.com/shared-push.git");
+    const worktree = join(root, "wt-other-url");
+    value(await git.worktreeAdd(repo, worktree, "item-other-url", "HEAD"));
+    const file = (await plain(worktree, "rev-parse", "--path-format=absolute", "--git-path", "config.worktree")).trim();
+    write(file, '[remote "origin"]\n\tpushurl = https://example.com/other.git\n');
+    expect(await git.blockPush(repo, worktree)).toMatchObject({ ok: false, error: { message: expect.stringContaining("remote.origin.pushurl") } });
+  });
+
   it("blockPush accepts a push URL that git copied from the main checkout's config.worktree, because the block rewrites it too", SLOW, async () => {
     const bare = join(root, "origin5.git");
     mkdirSync(bare);

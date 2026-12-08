@@ -2285,6 +2285,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // The tree measureEnd staged is this tree: from that call to here Tokama ran no command in the worktree. The only code between is
       // `answeredNotes`, `changedNothing` and the log line, which read (they stage into a scratch index, or read the object store), and
       // `askQuestion`, which leaves the function. A step that runs commands (the checks, setup, the agent) is a later call of `runAttempt`.
+      // A process the agent left behind, or the engineer, can still write a file in this window; that is safe here, unlike for the other stage pairs:
+      // the reused tree only decides "nothing changed", it is never committed, and it is the `endTree` that measureEnd recorded for the attempt.
       const [baseTree, staged] = worktree === undefined ? [undefined, undefined] : await Promise.all([git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`), endTree !== undefined ? ok(endTree) : stage(item.id, worktree)]);
       // An attempt that started at the base and ends there with only setup's files left in the worktree is not "nothing changed":
       // Finish asks whether to include them. One that started with a change and put it back is, whatever setup wrote.
