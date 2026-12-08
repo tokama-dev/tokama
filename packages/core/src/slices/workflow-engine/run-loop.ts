@@ -2266,7 +2266,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // ASK lines stop the step only when the agent changed no file and wrote no plan. A plan carries them on its approval, and so does
     // a change the engineer approves (a Builder's doubts); in any other step they are ignored and the step goes on as usual.
     // The answer to a follow-up about a finished item's findings asks nothing: a question would put the delivered item on Needs you.
-    const wrotePlan = parsed !== undefined && parsed.plan.choices.length + parsed.plan.reach.length + parsed.plan.risks.length > 0;
+    const wrotePlan = parsed !== undefined && parsed.plan.choices.length + parsed.plan.reach.filter((line) => line.none !== true).length + parsed.plan.risks.length > 0;
     if (step.doneWhen !== "reviewer approves" && !answersOnFinished(item, step, attempt) && parsed?.asks !== undefined && !wrotePlan && (await changedNothing(ctx, startTree))) {
       const asking = spoken({ asked: true });
       if (asking?.asks !== undefined) return askQuestion(ctx, step, attempt, { ...asking, asks: asking.asks });

@@ -1,7 +1,7 @@
 import type { ItemRecord } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { splitRisks } from "../../shared/plan-summary.js";
-import { type Answer, answerText, answeredCount, askedAnswers, changedChoices, defaultAnswer, doubtsNote, firstOpen, isAnswered, isChange, pendingAnswers, replyNote, wizardQuestions } from "./wizard.js";
+import { type Answer, answerText, answeredCount, askedAnswers, changedChoices, defaultAnswer, doubtChanges, doubtsNote, firstOpen, isAnswered, isChange, pendingAnswers, replyNote, wizardQuestions } from "./wizard.js";
 
 const ASKS = [
   { title: "Use the real sunrise?", type: "pick", options: ["Yes", "No"], picks: [0] },
@@ -161,6 +161,15 @@ describe("the notes the answers make", () => {
     expect(pendingAnswers(item, new Map()).changes).toBe(0);
     // Approve carries no words on a change to review, and none when the plan says no change is needed.
     expect(pendingAnswers(planItem(CHOICES, { hasDiff: true }), new Map([[keys[5]!, { kind: "other", text: "x" }]])).text).toBe("");
+  });
+
+  it("an answer to a Builder's doubt that differs from its pick keeps Approve of the commit waiting", () => {
+    const item = planItem(CHOICES, { hasDiff: true });
+    sayOf(item).asks = { questions: ASKS, moreQuestions: 0 };
+    const key = wizardQuestions(item, "Builder").at(-1)!.key;
+    expect(doubtChanges(item, new Map())).toBe(0);
+    expect(doubtChanges(item, new Map<string, Answer>([[key, { kind: "other", text: "Yes, for an hour" }]]))).toBe(1);
+    expect(doubtChanges(planItem(CHOICES), new Map<string, Answer>([[key, { kind: "other", text: "x" }]]))).toBe(0);
   });
 
   it("a reply to a question that stopped the step has every answer, kept picks and skips too", () => {

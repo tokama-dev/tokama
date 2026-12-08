@@ -364,6 +364,13 @@ describe("run loop: questions that ride on an approval", () => {
     expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "asked" });
   });
 
+  it("REACH lines that say none do not count as a plan: the question still stops the step", SLOW, async () => {
+    const none = ["files", "deps", "services", "secrets"].map((kind) => `REACH: ${kind} | none`).join("\n");
+    current = engine(fakeRuntime([says(`Too vague.\nHEADLINE: Need answers.\n${none}\n${QUESTIONS}`)]));
+    const id = await start(current, workflow([...PLAN_STEPS]));
+    expect(openDecision(id)).toMatchObject({ kind: "agent_question" });
+  });
+
   it("a Builder's doubts about its change ride on the commit approval", SLOW, async () => {
     current = engine(fakeRuntime([edits(FIXED, `Done.\nHEADLINE: Fixed it.\nASK: Keep the old name too? | pick | Yes | No*`)]));
     const id = await start(current, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));

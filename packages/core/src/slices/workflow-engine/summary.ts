@@ -432,12 +432,14 @@ const RISK_LINK = /^(?:choice\s*)?#?(\d{1,2})$/i;
  * A RISK line: `<what the engineer accepts>` or `<what the engineer accepts> | <number of the CHOICE line it belongs to>`
  * (counting the readable CHOICE lines from 1, `choice` here from 0). A last part that is not such a number is part of the sentence.
  */
-function riskOf(value: string): { text: string; choice?: number } | undefined {
+function riskOf(value: string): { text: string; whole: string; choice?: number } | undefined {
   const parts = value.slice(0, MAX_LINE_READ).split(PIPE_SEPARATOR).map(unescapePipes);
   const link = parts.length > 1 ? RISK_LINK.exec(parts.at(-1)!.trim())?.[1] : undefined;
   const text = part(link === undefined ? value : parts.slice(0, -1).join(" | "));
   if (text === undefined) return undefined;
-  return link !== undefined && Number(link) >= 1 ? { text, choice: Number(link) - 1 } : { text };
+  // `whole` is the text with its last part kept: the risk when the number points to no choice the plan carries.
+  const whole = part(parts.join(" | ")) ?? text;
+  return link !== undefined && Number(link) >= 1 ? { text, whole, choice: Number(link) - 1 } : { text, whole };
 }
 
 function reachOf(value: string): PlanReach | undefined {
@@ -456,9 +458,10 @@ function parsePlan(found: readonly { label: ExtraLabel; value: string }[]): Plan
     const read = line.label === "RISK" ? riskOf(line.value) : undefined;
     return read === undefined || NONE_WORDS.test(read.text) ? [] : [read];
   });
-  const risks = written.map((risk) => risk.text);
-  // A link counts only when both the risk and the choice it names are carried; any other risk stays the plan's own.
-  const riskLinks = written.flatMap((risk, at) => (risk.choice !== undefined && at < MAX_RISKS && risk.choice < Math.min(choices.length, MAX_CHOICES) ? [{ risk: at, choice: risk.choice }] : []));
+  // A link counts only when both the risk and the choice it names are carried; any other risk stays the plan's own, with its last part kept.
+  const linked = (risk: (typeof written)[number], at: number) => risk.choice !== undefined && at < MAX_RISKS && risk.choice < Math.min(choices.length, MAX_CHOICES);
+  const risks = written.map((risk, at) => (linked(risk, at) ? risk.text : risk.whole));
+  const riskLinks = written.flatMap((risk, at) => (linked(risk, at) ? [{ risk: at, choice: risk.choice! }] : []));
   const reach: PlanReach[] = [];
   for (const line of found) {
     const read = line.label === "REACH" ? reachOf(line.value) : undefined;

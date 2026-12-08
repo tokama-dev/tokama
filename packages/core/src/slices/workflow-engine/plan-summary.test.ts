@@ -236,7 +236,7 @@ describe("parseHeadline: the plan lines", () => {
   it("drops a link that names no choice, and a last part that is no number stays in the risk's words", () => {
     const text = ["HEADLINE: P.", "CHOICE: a | b", "RISK: Over there | 7", "RISK: Slow | or fast", "RISK: Zero | 0"].join("\n");
     const parsed = plan(text);
-    expect(parsed.risks).toEqual(["Over there", "Slow | or fast", "Zero"]);
+    expect(parsed.risks).toEqual(["Over there | 7", "Slow | or fast", "Zero | 0"]);
     expect(parsed).not.toHaveProperty("riskLinks");
   });
 

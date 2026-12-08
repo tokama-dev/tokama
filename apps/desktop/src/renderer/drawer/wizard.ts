@@ -207,6 +207,12 @@ export function pruneAnswers(items: readonly Pick<ItemRecord, "id" | "decision">
   changed();
 }
 
+/** How many answers to a Builder's doubts differ from its pick: Approve cannot carry them, so it waits for "Send N changes". */
+export function doubtChanges(item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">, answers: ReadonlyMap<string, Answer>): number {
+  if (item.decision?.kind !== "plan_approval" || item.decision.hasDiff !== true) return 0;
+  return doubtsNote(wizardQuestions(item, undefined), answers).changes;
+}
+
 /** How many characters the answers kept for this decision are over what one note can carry; 0 when they fit. */
 export function answersOver(item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">, answers: ReadonlyMap<string, Answer>): number {
   const pending = pendingAnswers(item, answers);
@@ -214,7 +220,10 @@ export function answersOver(item: Pick<ItemRecord, "id" | "state" | "decision" |
 }
 
 /** Whether Approve of this decision must wait: the kept answers are too long to send. */
-export const approveBlocked = (item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">): boolean => answersOver(item, kept.get(questionKey(item)) ?? NONE) > 0;
+export const approveBlocked = (item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">): boolean => {
+  const answers = kept.get(questionKey(item)) ?? NONE;
+  return answersOver(item, answers) > 0 || doubtChanges(item, answers) > 0;
+};
 
 /** The note an Approve sends: the one given, or else the kept answers you changed. Never called while `approveBlocked`. */
 export function approveNote(item: Pick<ItemRecord, "id" | "state" | "decision" | "steps">, choice: string, note: string | undefined): string | undefined {
