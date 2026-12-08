@@ -102,36 +102,98 @@ describe("PLAN_RULE", () => {
 });
 
 describe("ASK_RULE and saidOf: a question", () => {
-  const asking = "I cannot tell which file.\nHEADLINE: Need an answer.\nASK: Which of the two parsers?\nOPTION: The one in lib/\nOPTION: The one in tools/";
+  const asking = "I cannot tell which file.\nHEADLINE: Need an answer.\nASK: Which of the two parsers? | pick | The one in lib/* | The one in tools/ | why: They differ in how they treat tabs.";
+  const asksOf = (...lines: string[]) => saidOf(parseHeadline(["x", "HEADLINE: Need an answer.", ...lines].join("\n")), { ...none, asked: true })?.asks;
 
-  it("asks for the lines with the caps of the schema, and no Markdown", () => {
-    expect(ASK_RULE).toContain("ASK: <one line, at most 160 characters");
-    expect(ASK_RULE).toContain("OPTION: <optional; up to 4 such lines, each at most 160 characters");
-    expect(ASK_RULE).not.toMatch(/[*`]/);
+  it("asks for the typed line with the caps of the schema, and no Markdown", () => {
+    expect(ASK_RULE).toContain("ASK: <title, at most 160 characters> | pick, multi or text | <option> | <option> | … | why:");
+    expect(ASK_RULE).toContain("up to 6 lines");
+    expect(ASK_RULE).toContain("Give 2 to 6 options");
+    expect(ASK_RULE).not.toContain("OPTION:");
+    expect(ASK_RULE).not.toMatch(/`/);
   });
 
-  it("carries the question only when the attempt changed no file", () => {
-    expect(saidOf(parseHeadline(asking), { ...none, asked: true })?.asks).toEqual({ question: "Which of the two parsers?", options: ["The one in lib/", "The one in tools/"], moreOptions: 0 });
+  it("carries the questions only when asked for them (no file changed, or the approval carries them)", () => {
+    expect(saidOf(parseHeadline(asking), { ...none, asked: true })?.asks).toEqual({
+      questions: [{ title: "Which of the two parsers?", type: "pick", options: ["The one in lib/", "The one in tools/"], picks: [0], why: "They differ in how they treat tabs." }],
+      moreQuestions: 0,
+    });
     expect(saidOf(parseHeadline(asking), none)).not.toHaveProperty("asks");
     expect(saidOf(parseHeadline("Done.\nHEADLINE: Fixed it."), { ...none, asked: true })).not.toHaveProperty("asks");
   });
 
-  it("cuts a long line to 160 characters, keeps 4 options and counts the rest", () => {
-    const options = [1, 2, 3, 4, 5, 6].map((n) => `OPTION: option ${n}`);
-    const reply = ["x", "HEADLINE: Need an answer.", `ASK: ${"q".repeat(300)}`, ...options].join("\n");
-    const asks = saidOf(parseHeadline(reply), { ...none, asked: true })?.asks;
-    expect(asks?.question).toHaveLength(160);
-    expect(asks?.options).toEqual(["option 1", "option 2", "option 3", "option 4"]);
-    expect(asks?.moreOptions).toBe(2);
+  it("reads pick, multi and text, with the agent's marks", () => {
+    expect(asksOf("ASK: Weather source | pick | Open-Meteo, called by the page* | Our own proxy | No live weather | why: Decides who talks to an outside service.")?.questions[0]).toEqual({
+      title: "Weather source",
+      type: "pick",
+      options: ["Open-Meteo, called by the page", "Our own proxy", "No live weather"],
+      picks: [0],
+      why: "Decides who talks to an outside service.",
+    });
+    expect(asksOf("ASK: What should the sky show? | multi | Sun or moon* | Clouds* | Rain* | Snow | Wind | why: Each one is a drawing.")?.questions[0]).toMatchObject({ type: "multi", options: ["Sun or moon", "Clouds", "Rain", "Snow", "Wind"], picks: [0, 1, 2] });
+    expect(asksOf("ASK: Where is the display? | text | Rotterdam* | why: The weather is fetched for this place.")?.questions[0]).toEqual({ title: "Where is the display?", type: "text", options: ["Rotterdam"], picks: [0], why: "The weather is fetched for this place." });
+    expect(asksOf("ASK: Anything else to know? | text")?.questions[0]).toEqual({ title: "Anything else to know?", type: "text", options: [], picks: [] });
+    // Two options of a pick stay two options: the screen draws them as two buttons.
+    expect(asksOf("ASK: Use the real sunrise? | pick | Yes | No*")?.questions[0]).toMatchObject({ type: "pick", options: ["Yes", "No"], picks: [1] });
   });
 
+  it("keeps the first mark of a pick, none when it has no mark, any case of the type, and a pipe the agent escaped", () => {
+    expect(asksOf("ASK: Which? | pick | a* | b* | c")?.questions[0]?.picks).toEqual([0]);
+    expect(asksOf("ASK: Which? | pick | a | b")?.questions[0]?.picks).toEqual([]);
+    expect(asksOf("ASK: Which? | PICK | a | b")?.questions[0]?.type).toBe("pick");
+    expect(asksOf("ASK: Use a \\| b? | pick | yes | no")?.questions[0]?.title).toBe("Use a | b?");
+  });
+
+  it("reads several lines in order, carries 6 and counts the rest", () => {
+    const lines = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `ASK: Question ${n} | text`);
+    const asks = asksOf(...lines);
+    expect(asks?.questions.map((question) => question.title)).toEqual(["Question 1", "Question 2", "Question 3", "Question 4", "Question 5", "Question 6"]);
+    expect(asks?.moreQuestions).toBe(2);
+  });
+
+  it("makes a malformed line a free-text question with the line as its title, and never fails", () => {
+    const unread = (line: string) => asksOf(line)?.questions[0];
+    // No type, a type that is not one, no title, a pick with no option, a pick with more than 6 options, a text with several options.
+    expect(unread("ASK: Which parser?")).toEqual({ title: "Which parser?", type: "text", options: [], picks: [], unread: true });
+    expect(unread("ASK: Which parser? | radio | a | b")).toMatchObject({ title: "Which parser? | radio | a | b", type: "text", options: [], unread: true });
+    expect(unread("ASK: | pick | a | b")).toMatchObject({ type: "text", unread: true });
+    expect(unread("ASK: Which? | pick")).toMatchObject({ title: "Which? | pick", unread: true });
+    expect(unread("ASK: Which? | pick | why: because")).toMatchObject({ unread: true, options: [] });
+    expect(unread("ASK: Which? | multi | 1 | 2 | 3 | 4 | 5 | 6 | 7")).toMatchObject({ unread: true, options: [] });
+    expect(unread("ASK: Where? | text | a | b")).toMatchObject({ unread: true, options: [] });
+    expect(asksOf("ASK: none")).toBeUndefined();
+    expect(asksOf("ASK:")).toBeUndefined();
+    for (const line of ["ASK: Which? | pick", "ASK: | | |", "ASK: a | pick | * | *"]) {
+      const said = saidOf(parseHeadline(`x\nHEADLINE: h\n${line}`), { ...none, asked: true });
+      expect(SaidSchema.safeParse(said).success).toBe(true);
+    }
+  });
+
+  it("cuts every part to 160 characters and stays valid for the schema", () => {
+    const long = "q".repeat(300);
+    const said = saidOf(parseHeadline(`x\nHEADLINE: h\nASK: ${long} | multi | ${long}* | ${long} | why: ${long}`), { ...none, asked: true });
+    const question = said?.asks?.questions[0];
+    expect(question?.title).toHaveLength(160);
+    expect(question?.options.map((option) => option.length)).toEqual([160, 160]);
+    expect(question?.why).toHaveLength(160);
+    expect(SaidSchema.safeParse(said).success).toBe(true);
+    // A hostile line is read only as far as 2,000 characters.
+    const huge = saidOf(parseHeadline(`x\nHEADLINE: h\nASK: ${"a | ".repeat(5000)}`), { ...none, asked: true });
+    expect(SaidSchema.safeParse(huge).success).toBe(true);
+  });
+
+  it("no longer reads OPTION lines: they are text of the reply", () => {
+    expect(extraLabelOf("OPTION: c")).toBeUndefined();
+    // Prose after the block ends the block, as for every other label: the old two-line form is not read.
+    expect(asksOf("ASK: Which? | pick | a | b", "OPTION: c")).toBeUndefined();  });
+
   it("reads the lines of a reply that has no HEADLINE line, when they end the reply", () => {
-    const reply = "The task is too vague to act on.\n\nASK: Which endpoint do you mean?\nOPTION: /orders\nOPTION: /invoices\n";
+    const reply = "The task is too vague to act on.\n\nASK: Which endpoint do you mean? | pick | /orders | /invoices\n";
     const said = saidOf(parseHeadline(reply), { ...none, asked: true });
-    expect(said).toMatchObject({ source: "first_lines", headline: "The task is too vague to act on.", asks: { question: "Which endpoint do you mean?", options: ["/orders", "/invoices"] } });
+    expect(said).toMatchObject({ source: "first_lines", headline: "The task is too vague to act on.", asks: { questions: [{ title: "Which endpoint do you mean?", type: "pick", options: ["/orders", "/invoices"] }] } });
     expect(SaidSchema.safeParse(said).success).toBe(true);
     // A reply that is only the lines has the question for its headline; a label in the middle of prose is prose.
-    expect(saidOf(parseHeadline("ASK: Which endpoint?"), { ...none, asked: true })).toMatchObject({ headline: "Which endpoint?", asks: { question: "Which endpoint?" } });
+    expect(saidOf(parseHeadline("ASK: Which endpoint?"), { ...none, asked: true })).toMatchObject({ headline: "Which endpoint?", asks: { questions: [{ title: "Which endpoint?", unread: true }] } });
     expect(parseHeadline("ASK: in prose\nand then more text")?.asks).toBeUndefined();
   });
 

@@ -218,6 +218,28 @@ describe("parseHeadline: the plan lines", () => {
     expect(summarizeOutput(text, true)).toMatchObject({ kind: "verdict", verdict: "changes", mustFix: [{ ref: "a.ts:3", text: "add the test" }] });
   });
 
+  it("links a risk to the CHOICE line it names, and keeps every other risk as the plan's own", () => {
+    const text = [
+      "HEADLINE: P.",
+      "CHOICE: Weather source | Unsure: Open-Meteo",
+      "CHOICE: Day or night | the local clock",
+      "RISK: Each visitor's browser sends its IP address to Open-Meteo. | 1",
+      "RISK: A free service with no uptime promise.",
+      "RISK: The clock may be wrong. | choice 2",
+    ].join("\n");
+    const parsed = plan(text);
+    expect(parsed.risks).toEqual(["Each visitor's browser sends its IP address to Open-Meteo.", "A free service with no uptime promise.", "The clock may be wrong."]);
+    expect(parsed.riskLinks).toEqual([{ risk: 0, choice: 0 }, { risk: 2, choice: 1 }]);
+    expect(PlanSummarySchema.safeParse(parsed).success).toBe(true);
+  });
+
+  it("drops a link that names no choice, and a last part that is no number stays in the risk's words", () => {
+    const text = ["HEADLINE: P.", "CHOICE: a | b", "RISK: Over there | 7", "RISK: Slow | or fast", "RISK: Zero | 0"].join("\n");
+    const parsed = plan(text);
+    expect(parsed.risks).toEqual(["Over there", "Slow | or fast", "Zero"]);
+    expect(parsed).not.toHaveProperty("riskLinks");
+  });
+
   it("keeps a plan record inside the stored shape", () => {
     const said = { source: "headline", headline: "x", points: [], morePoints: 0, bodyBytes: 0, plan: asked(EXAMPLE)!.plan };
     expect(SaidSchema.safeParse(said).success).toBe(true);

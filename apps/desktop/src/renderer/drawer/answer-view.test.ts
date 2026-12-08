@@ -33,7 +33,8 @@ describe("openQuestions", () => {
   });
 
   it("counts the question an agent asks as one", () => {
-    expect(openQuestions(waiting({ kind: "agent_question", asks: { question: "Which?", suggestions: [] } }))).toBe(1);
+    expect(openQuestions(waiting({ kind: "agent_question", asks: { questions: [{ title: "Which?", type: "text", options: [], picks: [] }], moreQuestions: 0 } }))).toBe(1);
+    expect(openQuestions(waiting({ kind: "agent_question", asks: { questions: [{ title: "A?", type: "text", options: [], picks: [] }, { title: "B?", type: "text", options: [], picks: [] }], moreQuestions: 0 } }))).toBe(2);
     expect(openQuestions(waiting({ kind: "agent_question" }))).toBe(0);
   });
 

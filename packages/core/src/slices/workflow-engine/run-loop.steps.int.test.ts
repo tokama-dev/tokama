@@ -983,7 +983,7 @@ describe("run loop: Commit by itself when the checks pass", () => {
   });
 
   it("on: an agent's question still asks, with no check and no commit, and the item commits after the reply passes", SLOW, async () => {
-    const loop = engine(fakeRuntime([says("Too vague.\nHEADLINE: Need an answer.\nASK: Which parser?\nOPTION: lib"), edits(FIXED)]));
+    const loop = engine(fakeRuntime([says("Too vague.\nHEADLINE: Need an answer.\nASK: Which parser? | pick | lib"), edits(FIXED)]));
     const started = await begin(loop, workflow([CHANGE]), true);
     if (!started.ok) throw new Error(started.error.message);
     const id = started.value;

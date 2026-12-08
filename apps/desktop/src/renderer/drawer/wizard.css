@@ -142,7 +142,7 @@
 
 /* Pick several: a square mark with a tick, so the state is a shape and not a colour alone. */
 .wz-multi .wz-mark {
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
 }
 
 .wz-multi [data-checked] > .wz-mark,

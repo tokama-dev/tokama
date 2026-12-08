@@ -338,7 +338,7 @@ describe("run loop: processes a step left running", () => {
 });
 
 describe("run loop: an agent's question", () => {
-  const ASKING = "I cannot tell which parser.\nHEADLINE: Need an answer.\nASK: Which parser?\nOPTION: lib\nOPTION: tools";
+  const ASKING = "I cannot tell which parser.\nHEADLINE: Need an answer.\nASK: Which parser? | pick | lib | tools";
   const BUILD = () => workflow([BUILD_CHECKED]);
   let current: RunLoop;
   const started = async (runtime: AgentRuntime, tpl = BUILD()): Promise<ItemId> => {
@@ -357,13 +357,13 @@ describe("run loop: an agent's question", () => {
     const id = await started(runtime);
     expect(story(id)).toEqual(["item_created", "worktree_added", "baseline_recorded", "step_started build", "attempt build#1", "process_started", "usage_recorded", "attempt_ended build#1 asked", "decision agent_question build"]);
     const asked = openDecision(id)!;
-    expect(asked).toMatchObject({ kind: "agent_question", stepId: "build", asks: { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0, session: "new", round: 1 } });
+    expect(asked).toMatchObject({ kind: "agent_question", stepId: "build", asks: { questions: [{ title: "Which parser?", type: "pick", options: ["lib", "tools"], picks: [] }], moreQuestions: 0, session: "new", round: 1 } });
     expect(asked.choices).toEqual([
       { id: "reply", label: "Send to builder" },
       { id: "stop", label: "End without answering" },
     ]);
     expect(item(id).state).toBe("needs_you");
-    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "asked", said: { asks: { question: "Which parser?" } } });
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "asked", said: { asks: { questions: [{ title: "Which parser?" }] } } });
     expect(runtime.calls).toHaveLength(1);
     expect(runtime.calls[0]?.request.prompt).toContain(RULES.ASK);
   });
@@ -385,8 +385,8 @@ describe("run loop: an agent's question", () => {
   });
 
   it("reads an ASK line even when the agent left the HEADLINE line out", SLOW, async () => {
-    const id = await started(fakeRuntime([says("Too vague to act on.\n\nASK: Which endpoint?\nOPTION: /orders")]));
-    expect(openDecision(id)).toMatchObject({ kind: "agent_question", asks: { question: "Which endpoint?", options: ["/orders"] } });
+    const id = await started(fakeRuntime([says("Too vague to act on.\n\nASK: Which endpoint? | pick | /orders")]));
+    expect(openDecision(id)).toMatchObject({ kind: "agent_question", asks: { questions: [{ title: "Which endpoint?", options: ["/orders"] }] } });
   });
 
   it("a reply continues the session of the asking attempt on a CLI that resumes: the answer and the rules, not the first prompt again", SLOW, async () => {
@@ -426,7 +426,7 @@ describe("run loop: an agent's question", () => {
     const second = runtime.calls[1]!.request;
     expect(second).not.toHaveProperty("resume");
     expect(second.prompt).toContain("Fix the app");
-    expect(second.prompt).toMatch(/name="your question"[^]*ASK: Which parser\?\nOPTION: lib\nOPTION: tools[^]*Your reply:\nI cannot tell which parser\./);
+    expect(second.prompt).toMatch(/name="your question"[^]*ASK: Which parser\? \| pick \| lib \| tools[^]*Your reply:\nI cannot tell which parser\./);
     expect(second.prompt).toMatch(/name="the engineer's answer"[^]*\nUse lib\.\n/);
     expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: false } });
   });
@@ -497,13 +497,13 @@ describe("run loop: an agent's question", () => {
     expect(runtime.calls[1]?.request.prompt).not.toContain("Fix the app");
     const retry = runtime.calls[2]!.request;
     expect(retry).not.toHaveProperty("resume");
-    expect(retry.prompt).toMatch(/name="your question"[^]*ASK: Which parser\?\nOPTION: lib\nOPTION: tools/);
+    expect(retry.prompt).toMatch(/name="your question"[^]*ASK: Which parser\? \| pick \| lib \| tools/);
     expect(retry.prompt).toMatch(/name="the engineer's answer"[^]*\nUse lib\.\n/);
     expect(item(id).state).toBe("done");
   });
 
   it("every new session of the step gets all question and answer pairs, oldest first", SLOW, async () => {
-    const second = "Still unclear.\nHEADLINE: Need another answer.\nASK: Which folder?\nOPTION: src";
+    const second = "Still unclear.\nHEADLINE: Need another answer.\nASK: Which folder? | pick | src";
     const runtime = fakeRuntime([says(ASKING), says(second), edits(FIXED)]);
     const id = await started(runtime);
     await reply(id, "Use lib.");
