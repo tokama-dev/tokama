@@ -59,7 +59,8 @@ export interface IntegrityError {
   readonly message: string;
 }
 
-const SHARED_GIT_FILES = ["config", "config.worktree", "info/attributes", "info/exclude"];
+// `info/grafts` and `objects/info/alternates` redirect which objects git reads. Not the commit-graph files: git rewrites them on gc and fetch.
+const SHARED_GIT_FILES = ["config", "config.worktree", "info/attributes", "info/exclude", "info/grafts", "objects/info/alternates"];
 /**
  * The only config keys that do not count, by section and variable name (lowercase, as git lists
  * them): where to fetch and push and what a branch tracks; a url or pushurl only when it names a
@@ -75,6 +76,17 @@ const MAX_INCLUDE_DEPTH = 5;
 const MAX_INCLUDED_FILES = 50;
 const MAX_INCLUDE_BYTES = 1024 * 1024;
 const SHARED_GIT_DIRS = ["hooks"];
+
+/** One entry per replace ref, from git so a ref in packed-refs counts too: the hash is the object it names. */
+async function addReplaceRefs(git: Git, commonDir: string, hashes: Map<string, ProtectedFile & { hash: string }>): Promise<Result<void, IntegrityError>> {
+  const refs = await git.replaceRefs(commonDir);
+  if (!refs.ok) return err({ message: `cannot list replace refs: ${refs.error.message}` });
+  for (const [id, target] of refs.value) {
+    const path = `refs/replace/${id}`;
+    hashes.set(`git:${path}`, { area: "git", path, category: "git", hash: `object:${target}` });
+  }
+  return ok(undefined);
+}
 
 const toPosix = (path: string) => path.split(sep).join("/");
 
@@ -262,6 +274,8 @@ export async function protectedSet(git: Git, input: ProtectedSetInput): Promise<
       } else hashed = await hashPath(path);
       if (hashed !== undefined) hashes.set(key, { ...file, hash: hashed });
     }
+    const replaced = await addReplaceRefs(git, commonDir, hashes);
+    if (!replaced.ok) return replaced;
     // The branch may live in packed-refs: hash the commit it names, not a file.
     const tip = await git.revParse(intact ? input.worktreePath : commonDir, branchRef);
     if (tip.ok) hashes.set(`git:${branchRef}`, { area: "git", path: branchRef, category: "git", hash: `commit:${tip.value}` });
@@ -293,6 +307,8 @@ export async function sharedGitHashes(git: Git, repoPath: string): Promise<Resul
     } else hashed = await hashPath(full);
     if (hashed !== undefined) hashes.set(`git:${path}`, { area: "git", path, category: "git", hash: hashed });
   }
+  const replaced = await addReplaceRefs(git, commonDir, hashes);
+  if (!replaced.ok) return replaced;
   return ok(hashes);
 }
 

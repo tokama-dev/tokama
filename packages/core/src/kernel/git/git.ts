@@ -253,6 +253,8 @@ export interface Git {
   branches(repo: string): Promise<GitResult<string[]>>;
   /** `for-each-ref refs/heads refs/tags`: full ref name to the object id it points at (an annotated tag's own object), or "<id> -> <ref>" for a ref that is a link to another. */
   refs(repo: string): Promise<GitResult<ReadonlyMap<string, string>>>;
+  /** `for-each-ref refs/replace`: the id each replace ref stands in for (the name after `refs/replace/`) to the object it names, loose or packed. */
+  replaceRefs(repo: string): Promise<GitResult<ReadonlyMap<string, string>>>;
   /**
    * `symbolic-ref -q refs/remotes/<remote>/HEAD`: the branch the remote's HEAD points at as last
    * recorded in this repo (e.g. `main`); undefined when it is not set. Nothing is fetched.
@@ -819,6 +821,15 @@ export function createGit(options: GitOptions): Git {
         for (const line of out.split("\n")) {
           const [id = "", target = "", name = ""] = line.split(" ");
           if (name !== "") refs.set(name, target === "" ? id : `${id} -> ${target}`);
+        }
+        return refs;
+      }),
+    replaceRefs: (repo) =>
+      map(git(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/replace"]), (out) => {
+        const refs = new Map<string, string>();
+        for (const line of out.split("\n")) {
+          const [target = "", name = ""] = line.split(" ");
+          if (name.startsWith("refs/replace/") && target !== "") refs.set(name.slice("refs/replace/".length), target);
         }
         return refs;
       }),

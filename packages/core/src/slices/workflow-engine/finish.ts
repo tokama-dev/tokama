@@ -136,6 +136,11 @@ export function describeGitChanges(changed: readonly TamperChange[], before: Git
       if (out.length === listed) out.push({ what: `${file} (a file it includes)` });
       continue;
     }
+    if (file.startsWith("refs/replace/")) {
+      const id = file.slice("refs/replace/".length);
+      out.push({ what: `replace ref ${id.slice(0, 12)} ${change.change}${change.change === "removed" ? "" : ` · remove it with: git replace -d ${id}`}` });
+      continue;
+    }
     if (file.startsWith("hooks/")) {
       const a = before?.hooks[file];
       const b = after?.hooks[file];
@@ -249,7 +254,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
     const bySetup = new Set(item.setupWrote?.git.map(key));
     const setupMade = scrubGitChanges(changes, repo).filter((c) => bySetup.has(key(c))).length;
     return {
-      detail: `The repo's git config or hooks changed since the item started (a step's install can do this, for example husky). Tokama merges or pushes only with the ones it started with, or with changes you say you made.${setupMade === 0 ? "" : ` The repo's setup command made ${setupMade === changes.length ? "all of them" : `${setupMade} of them`} when the item started.`}`,
+      detail: `The repo's git config, hooks or object redirects changed since the item started (a step's install can do this, for example husky). Tokama merges or pushes only with the ones it started with, or with changes you say you made.${setupMade === 0 ? "" : ` The repo's setup command made ${setupMade === changes.length ? "all of them" : `${setupMade} of them`} when the item started.`}`,
       reason: "steering_changed",
       changes,
       gitDigest: digestOf(now),

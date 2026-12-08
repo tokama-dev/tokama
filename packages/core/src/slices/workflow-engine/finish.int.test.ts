@@ -64,6 +64,13 @@ async function plain(cwd: string, ...args: string[]): Promise<string> {
   return run.out;
 }
 
+/** Writes a blob into the repo's object store and returns its id. */
+async function storedBlob(name: string): Promise<string> {
+  const file = join(root, name);
+  writeFileSync(file, `${name}\n`);
+  return plain(repo.path, "hash-object", "-w", file);
+}
+
 const STUB_GH = `#!/bin/sh
 dir=$(dirname "$0")
 { printf 'cwd=%s\\n' "$(pwd)"; for arg in "$@"; do printf '%s\\n' "$arg"; done; printf -- '--\\n'; } >> "$dir/calls.log"
@@ -336,6 +343,52 @@ describe("Merge", () => {
     // A new change after that is listed against the new baseline.
     const other = await doneItem({ "notes.txt": "two\n" });
     expect(await finisher().acceptGitChanges(other.id)).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+  });
+
+  it("lists a replace ref (loose or packed), new grafts and changed alternates as one named change each, and I made these changes clears them", SLOW, async () => {
+    // The alternates file exists at Start; the step changes it.
+    mkdirSync(join(repo.path, ".git", "objects", "info"), { recursive: true });
+    writeFileSync(join(repo.path, ".git", "objects", "info", "alternates"), "/srv/old/objects\n");
+    const item = await doneItem();
+    const base = item.worktrees[0]!.baseCommit;
+    const forged = await storedBlob("forged.txt");
+    const real = await storedBlob("real.txt");
+    await plain(repo.path, "replace", real, forged);
+    writeFileSync(join(repo.path, ".git", "info", "grafts"), `${base}\n`);
+    writeFileSync(join(repo.path, ".git", "objects", "info", "alternates"), "/srv/new/objects\n");
+    const loose = await run(item, "merge");
+    const named = (changes: readonly { what: string }[] | undefined) => (changes ?? []).map((c) => c.what).sort();
+    expect(loose.finish?.failed).toMatchObject({ reason: "steering_changed", detail: expect.stringContaining("git config, hooks or object redirects") });
+    expect(named(loose.finish?.failed?.changes)).toEqual([
+      `replace ref ${real.slice(0, 12)} added · remove it with: git replace -d ${real}`,
+      "info/grafts added",
+      "objects/info/alternates modified",
+    ].sort());
+    // The same ref after `git pack-refs --all` is still one change, not a new one.
+    await plain(repo.path, "pack-refs", "--all");
+    expect(named((await run(item, "merge")).finish?.failed?.changes)).toHaveLength(3);
+    expect(await finisher().acceptGitChanges(item.id)).toEqual({ ok: true, value: null });
+    const merged = await run(store.get(item.id)!, "merge");
+    expect(merged.finish?.failed).toBeUndefined();
+    expect(merged.finish?.merged).toBeDefined();
+  });
+
+  it("a replace ref packed before Start and removed later is listed as removed, with no command", SLOW, async () => {
+    const head = await storedBlob("real.txt");
+    await plain(repo.path, "replace", head, await storedBlob("forged.txt"));
+    await plain(repo.path, "pack-refs", "--all");
+    const item = await doneItem();
+    await plain(repo.path, "replace", "-d", head);
+    expect((await run(item, "merge")).finish?.failed?.changes).toEqual([{ what: `replace ref ${head.slice(0, 12)} removed` }]);
+  });
+
+  it("a commit-graph write and a gc after Start list nothing", SLOW, async () => {
+    const item = await doneItem();
+    await plain(repo.path, "commit-graph", "write", "--reachable");
+    await plain(repo.path, "gc", "-q");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed).toBeUndefined();
+    expect(done.finish?.merged).toBeDefined();
   });
 
   it("an item without the settings kept at Start lists its changes by file", SLOW, async () => {
