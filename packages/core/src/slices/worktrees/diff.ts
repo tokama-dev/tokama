@@ -144,7 +144,7 @@ export interface DiffError {
 }
 
 /** The change from `from` to `to` (tree or commit ids) in the repo at `worktreePath`. */
-export async function treeDiff(git: Git, worktreePath: string, from: string, to: string): Promise<Result<TreeDiff, DiffError>> {
+export async function treeDiff(git: Pick<Git, "diffFiles" | "diffPatch">, worktreePath: string, from: string, to: string): Promise<Result<TreeDiff, DiffError>> {
   const entries = await git.diffFiles(worktreePath, from, to);
   if (!entries.ok) return err({ message: entries.error.message });
   if (entries.value.length === 0) return ok({ files: [], moreFiles: 0, cut: false });

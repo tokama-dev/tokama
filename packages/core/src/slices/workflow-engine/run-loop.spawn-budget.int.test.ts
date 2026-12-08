@@ -10,8 +10,12 @@ import { edits, fakeRuntime } from "./testing/fake-runtime.js";
 
 useRunLoopFixture();
 
-/** The most git processes the canonical attempt may start: 91 are counted today (88 before replace refs were listed: three reads at Start and after setup; 162 before the probe was cached, 107 before the git calls were cut), plus a margin of 3. */
-const GIT_SPAWN_BUDGET = 94;
+/**
+ * The most git processes the canonical attempt may start: 93 are counted today (162 before the probe was cached, 107 before the git calls were cut), plus a margin of 3.
+ * Three of the 93 read replace refs at Start and after setup (90 before). Two of the 93 are `cat-file`, one per recorded tree: every object the diff reads is hashed before a question about a tree and before a commit.
+ * The diffs of the card run on the private object folder of that check (a view): the same processes, so the count does not rise.
+ */
+const GIT_SPAWN_BUDGET = 96;
 
 describe("run loop: git spawns per attempt", () => {
   it("a canonical attempt starts no more git processes than the budget", SLOW, async () => {

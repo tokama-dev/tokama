@@ -69,7 +69,8 @@ export async function recoverItems(store: ItemStore, options: RecoveryOptions): 
 
     // An attempt that waits on a failed setup has no process running: the open question still
     // holds, and its answers (run again, send the output) work after a restart as before it.
-    if (open !== undefined && openDecisions(item).some((d) => d.setupFailed !== undefined && d.stepId === open.step.id)) {
+    // The same holds for a question about objects that do not match their ids (it offers Check again): no process runs while it waits.
+    if (open !== undefined && openDecisions(item).some((d) => d.stepId === open.step.id && (d.setupFailed !== undefined || (d.kind === "tamper" && d.choices.some((c) => c.id === "check_again"))))) {
       recovered.push({ itemId: item.id, stepId: step.id, kills });
       continue;
     }

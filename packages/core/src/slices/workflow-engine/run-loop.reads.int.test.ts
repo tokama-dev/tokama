@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { systemClock } from "../../kernel/clock/index.js";
 import { err } from "../../kernel/result/index.js";
-import { createGit, type Git } from "../../kernel/git/index.js";
+import { createGit, type Git, type GitView } from "../../kernel/git/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
 import { HostIdSchema, WorkflowRecordSchema, type AgentId, type ItemId, type ReadRef, type RepoId, type StoredItem, type WorkflowRecord } from "../../kernel/schemas/index.js";
@@ -409,15 +409,18 @@ describe("an Ask item that reads other repos", () => {
     // What a step that may not edit wrote is put back, and an item with nothing changed has its worktree
     // removed. A file the engineer adds while the item ends keeps the worktree, as it is added here.
     let added = false;
+    async function diffFiles(repo: string, from: string, to: string) {
+      const found = await git.diffFiles(repo, from, to);
+      if (added || !found.ok) return found;
+      added = true;
+      writeFileSync(join(repo, "engineer-note.txt"), "mine\n");
+      return { ...found, value: [...found.value, { status: "A", path: "engineer-note.txt", added: 1, removed: 0 }] };
+    }
+    // The card reads its file list through the view of `diffTreeChecked`: the same fault is put there.
     const engineerAdds: Git = {
       ...git,
-      async diffFiles(repo, from, to) {
-        const found = await git.diffFiles(repo, from, to);
-        if (added || !found.ok) return found;
-        added = true;
-        writeFileSync(join(repo, "engineer-note.txt"), "mine\n");
-        return { ...found, value: [...found.value, { status: "A", path: "engineer-note.txt", added: 1, removed: 0 }] };
-      },
+      diffFiles,
+      diffTreeChecked: ((repo: string, from: string, to: string, read?: (view: GitView) => Promise<unknown>) => git.diffTreeChecked(repo, from, to, read && ((view) => read({ ...view, diffFiles })))) as Git["diffTreeChecked"],
     };
     const loop = engine(fakeRuntime([says("fine")]), "ollama", { log: (line) => logs.push(line), git: wrapGit(engineerAdds) });
     const id = await start(loop, [read]);

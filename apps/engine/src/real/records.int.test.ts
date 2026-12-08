@@ -823,6 +823,11 @@ describe("toItemRecord", () => {
       expect(ask("outside_change")).toBe("Allow this change outside the worktree?");
     });
 
+    it("a tamper question about objects that do not match their ids says so, not that files changed", () => {
+      const item = append(created(), [{ type: "step_started", stepId: FIX }, { type: "decision_opened", decisionId: DECISION, kind: "tamper", stepId: FIX, choices: [{ id: "check_again", label: "Check again" }, { id: "stop", label: "Stop" }], detail: "Why." }]);
+      expect(toItemRecord(item)!.decision).toMatchObject({ question: "The objects behind the change do not match their ids. Check again, or stop?", choices: [{ label: "Check again" }, { label: "Stop" }] });
+    });
+
     it("a plan approval that has a tree or a count never asks \"Approve this step's result?\"", () => {
       const all = [approval({}, FIX, { tree: TREE, change: { files: 0 } }), approval({}, FIX, { tree: TREE }), approval({}, REVIEW, { tree: TREE, change: { files: 1 } })];
       for (const record of all) expect(record.decision!.question).not.toContain("Approve this step");
