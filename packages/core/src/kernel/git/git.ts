@@ -22,6 +22,8 @@ export const GIT_SAFE_CONFIG: readonly string[] = [
   "tag.gpgsign=false",
   "gc.auto=0",
   "maintenance.auto=false",
+  // `objects/info/commit-graph` is not checksummed on read: a forged one gives a commit another root tree or other parents.
+  "core.commitGraph=false",
 ];
 
 /**
@@ -97,8 +99,21 @@ export const NO_LAZY_FETCH_GIT_VERSION = { major: 2, minor: 44 } as const;
  *
  * No optional locks: `status` polled while an agent works would otherwise refresh the index and
  * take its lock, and an agent's own git call could then fail on index.lock.
+ *
+ * No replace objects: an agent with a shell can add a ref under `refs/replace/` that makes git read
+ * a changed blob, tree or commit as other content. Every diff, staged tree, commit and restore
+ * would then show or write what the ref names, not the real object. The ref stays in the repo;
+ * git just never reads it.
+ *
+ * No grafts: `info/grafts` can give a commit other parents, and `GIT_NO_REPLACE_OBJECTS` does not switch it off.
  */
-export const GIT_ENV: Readonly<Record<string, string>> = { GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
+export const GIT_ENV: Readonly<Record<string, string>> = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_NO_REPLACE_OBJECTS: "1",
+  GIT_GRAFT_FILE: "/dev/null",
+};
 
 const FILTER_KEYS = ["clean", "smudge", "process"] as const;
 
