@@ -88,13 +88,13 @@ const rowText = (id: string) => rows().find((el) => el.querySelector(".rp-row-id
 const detail = () => text(".rp-detail");
 
 describe("Settings entries", () => {
-  it("lists Repos first under Setup and opens its page", async () => {
+  it("lists Repos second under Setup, after Connections, and opens its page", async () => {
     const fake = fakeBridge(CONNECTED, { boardItems: ITEMS_OF_REPOS, reply: (query) => (query.type === "setup" ? { ok: true, data: withRepos(REPOS) } : undefined) });
     await act(async () => root.render(<App bridge={fake.bridge as TokamaBridge} retryDelayMs={10} now={NOW} />));
     await click($$(".rail button").find((el) => /^Settings/.test(el.getAttribute("aria-label") ?? "")));
     const setupGroup = $$('nav[aria-label="Settings"] [role="group"]').find((el) => el.getAttribute("aria-label") === "Setup")!;
-    expect([...setupGroup.querySelectorAll(".settings-entry")].map((el) => el.textContent)).toEqual(["Repos", "Workflows", "Agents"]);
-    await click([...setupGroup.querySelectorAll(".settings-entry")][0]);
+    expect([...setupGroup.querySelectorAll(".settings-entry")].map((el) => el.textContent)).toEqual(["Connections", "Repos", "Workflows", "Agents"]);
+    await click([...setupGroup.querySelectorAll(".settings-entry")][1]);
     expect($('nav[aria-label="Settings"] [aria-current="page"]')?.textContent).toBe("Repos");
     expect(rows().map((el) => el.querySelector(".rp-row-id")?.textContent)).toEqual(["orders-api", "checkout-web", "inventory-service"]);
   });

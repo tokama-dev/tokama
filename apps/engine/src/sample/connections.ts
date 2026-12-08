@@ -50,6 +50,10 @@ export const sampleConnections: readonly SampleConnection[] = [
     sample: true,
   },
   untested("postgres-staging", "Postgres · staging"),
-  untested("azure-prod", "Azure · prod"),
+  {
+    ...untested("azure-prod", "Azure · prod"),
+    // A failed Test, in the words and the one line the engine gives for a server that exits.
+    tested: { at, ok: false, reason: "The server exited with code 1 before it answered. It said: Error: connect ECONNREFUSED 10.0.4.12:5432" },
+  },
   untested("grafana-prod", "Grafana · prod"),
 ];

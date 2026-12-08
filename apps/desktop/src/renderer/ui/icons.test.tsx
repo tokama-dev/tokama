@@ -35,6 +35,7 @@ const DEFAULT_SIZES: Record<string, number> = {
   WorkflowListIcon: 16,
   AgentIcon: 16,
   TerminalIcon: 16,
+  PlugIcon: 16,
   PrivacyIcon: 16,
   ServerIcon: 16,
   GitHostIcon: 16,

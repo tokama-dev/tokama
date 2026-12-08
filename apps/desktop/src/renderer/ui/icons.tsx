@@ -29,6 +29,7 @@ import {
   PanelLeft,
   Pencil,
   Play,
+  Plug,
   Search,
   Server,
   Settings,
@@ -76,6 +77,8 @@ export const BookIcon = lucide(GitBranch, 16);
 export const WorkflowListIcon = lucide(Workflow, 16);
 export const AgentIcon = lucide(Bot, 16);
 export const TerminalIcon = lucide(SquareTerminal, 16);
+/** A connection: an MCP server Tokama reaches for a workflow step. Drawn with its name, never a vendor logo. */
+export const PlugIcon = lucide(Plug, 16);
 /** The Privacy page of Settings. */
 export const PrivacyIcon = lucide(Shield, 16);
 /** The Privacy page's group headings: Tokama's servers, your git host, commands. The AI tool group uses TerminalIcon, and "Never sent" uses PrivacyNeverIcon. */

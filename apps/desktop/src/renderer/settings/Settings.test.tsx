@@ -106,7 +106,7 @@ describe("Settings > Agents", () => {
     const nav = $('nav[aria-label="Settings"]')!;
     expect($$('nav[aria-label="Settings"] [role="group"]').map((group) => [group.getAttribute("aria-label"), [...group.querySelectorAll("button")].map((el) => el.textContent)])).toEqual([
       ["Personal", ["Notifications", "Diagnostics", "Privacy"]],
-      ["Setup", ["Repos", "Workflows", "Agents"]],
+      ["Setup", ["Connections", "Repos", "Workflows", "Agents"]],
       ["Engine", ["AI CLIs"]],
     ]);
     expect(nav.querySelector('[aria-disabled="true"]')).toBeNull();
@@ -170,7 +170,7 @@ describe("Settings > Agents", () => {
   it("shows a decorative icon before the label of every nav entry, and the label is the name", async () => {
     await open(withAgents());
     const entries = $$("nav[aria-label='Settings'] .settings-entry");
-    expect(entries.map((el) => el.textContent)).toEqual(["General", "Notifications", "Diagnostics", "Privacy", "Repos", "Workflows", "Agents", "AI CLIs"]);
+    expect(entries.map((el) => el.textContent)).toEqual(["General", "Notifications", "Diagnostics", "Privacy", "Connections", "Repos", "Workflows", "Agents", "AI CLIs"]);
     for (const entry of entries) {
       const icon = entry.firstElementChild!;
       expect(icon.tagName.toLowerCase()).toBe("svg");
