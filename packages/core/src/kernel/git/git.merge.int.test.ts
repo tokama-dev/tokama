@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -148,10 +148,18 @@ describe("mergeTreeChecked: an honest merge gives the tree git gives", () => {
 
   it("does not write a ref or touch the worktree, and leaves no private folder behind", SLOW, async () => {
     const { base, item, main } = await moved({ "f.txt": LINES }, () => write("f.txt", `${LINES}9\n`), () => write("f.txt", `0\n${LINES}`));
-    const holders = () => readdirSync(tmpdir()).filter((name) => name.startsWith("tokama-objects-"));
-    const before = holders().length;
-    value(await git.mergeTreeChecked(repo, base, main, item));
-    expect(holders().length).toBe(before);
+    // The private folder is the object folder that one call of git names; it is gone when the check returns.
+    const folders = new Set<string>();
+    const watching: ProcessRunner = {
+      run: (request) => {
+        const folder = request.env?.["GIT_OBJECT_DIRECTORY"];
+        if (folder !== undefined) folders.add(folder);
+        return runner.run(request);
+      },
+    };
+    expect(value(await createGit({ runner: watching }).mergeTreeChecked(repo, base, main, item)).kind).toBe("merged");
+    expect(folders.size).toBe(1);
+    expect(existsSync([...folders][0]!)).toBe(false);
     expect(await rev("rev-parse", "HEAD")).toBe(main);
     expect(await rev("status", "--porcelain")).toBe("");
   });
@@ -240,7 +248,7 @@ describe("mergeTreeChecked: a git older than 2.40", () => {
   it("says so and reads nothing", SLOW, async () => {
     const { base, item, main } = await moved({ "f.txt": LINES }, () => write("f.txt", `${LINES}9\n`), () => write("f.txt", `0\n${LINES}`));
     const spawned: string[][] = [];
-    const counting: ProcessRunner = { run: (request) => ("argv" in request.command ? (spawned.push(request.command.argv), runner.run(request)) : runner.run(request)) };
+    const counting: ProcessRunner = { run: (request) => ("argv" in request.command ? (spawned.push([...request.command.argv]), runner.run(request)) : runner.run(request)) };
     // A git that says it is 2.39 (the wrapper puts options before the command, so `--version` is looked for in every argument).
     const script = join(root, "git-2.39");
     writeFileSync(script, '#!/bin/sh\nfor arg in "$@"; do [ "$arg" = "--version" ] && { echo "git version 2.39.5"; exit 0; }; done\nexec git "$@"\n');
