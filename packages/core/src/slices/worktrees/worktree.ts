@@ -106,9 +106,10 @@ export async function pointsHome(git: Git, repoPath: string, worktreePath: strin
     const admin = await realGitPath(worktreePath, named);
     if (admin === undefined) return false;
     if (dirname(admin) !== join(await real(dirs.value.commonDir), "worktrees")) return false;
-    // Git removes all trailing white space from `gitdir` (the `.git` file only a line break), and
-    // writes a relative name when `worktree.useRelativePaths` is on: that one is taken from `admin`.
-    const back = decodeUtf8(await readFile(join(admin, "gitdir")))?.replace(/[ \t\n\v\f\r]+$/, "");
+    // Git removes trailing space, tab, CR and LF from `gitdir` (the `.git` file only a line break;
+    // VT and FF stay and are refused below as control characters), and writes a relative name when
+    // `worktree.useRelativePaths` is on: that one is taken from `admin`.
+    const back = decodeUtf8(await readFile(join(admin, "gitdir")))?.replace(/[ \t\n\r]+$/, "");
     if (back === undefined || back === "" || /\p{Cc}/u.test(back)) return false;
     return (await realGitPath(admin, back)) === join(await real(worktreePath), ".git");
   } catch {

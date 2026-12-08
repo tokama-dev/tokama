@@ -320,11 +320,16 @@ describe("pointsHome", () => {
     const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
     const path = worktreePath(orders.path, main);
     const admin = join(orders.path, ".git", "worktrees", "orders-api");
-    expect(readFileSync(join(path, ".git"), "utf8")).toMatch(/^gitdir: \.\.\//);
-    expect(readFileSync(join(admin, "gitdir"), "utf8")).toMatch(/^\.\.\//);
+    // Git older than 2.48 ignores the setting and writes absolute pointers.
+    const [, major = 0, minor = 0] = /git version (\d+)\.(\d+)/.exec(await plain(root, "--version"))?.map(Number) ?? [];
+    if (major > 2 || (major === 2 && minor >= 48)) {
+      expect(readFileSync(join(path, ".git"), "utf8")).toMatch(/^gitdir: \.\.\//);
+      expect(readFileSync(join(admin, "gitdir"), "utf8")).toMatch(/^\.\.\//);
+    }
     expect(await pointsHome(git, orders.path, path)).toBe(true);
-    // The back pointer is still checked: one that names another folder is refused.
-    writeFileSync(join(admin, "gitdir"), "../../../../elsewhere/.git\n");
+    // The back pointer is still checked: one that names another real worktree's .git is refused.
+    await plain(payments, "worktree", "add", "-q", "--detach", join(root, "elsewhere"));
+    writeFileSync(join(admin, "gitdir"), `${join(root, "elsewhere", ".git")}\n`);
     expect(await pointsHome(git, orders.path, path)).toBe(false);
   });
 
