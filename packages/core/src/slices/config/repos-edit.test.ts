@@ -762,10 +762,35 @@ describe("removeRepo", () => {
     expect(await loadRemovedRepos(home)).toEqual(new Map([["a", { path, worktreeFolder: ".tokama/wt" }]]));
   });
 
-  it("keeps the repo when the note can't be written", async () => {
+  it("writes the note with a format version", async () => {
+    await addRepo(options(), { path: repo("a") });
+    await removeRepo(options(), "a");
+    expect(JSON.parse(readFileSync(join(home, REMOVED_REPOS_FILE), "utf8"))).toMatchObject({ format: 1, repos: { a: { worktreeFolder: ".tokama/wt" } } });
+  });
+
+  it("keeps a note file it cannot use under another name, and the entries that are valid", async () => {
+    const a = repo("a");
+    await addRepo(options(), { path: a });
+    await addRepo(options(), { path: repo("b") });
+    await addRepo(options(), { path: repo("c") });
+    await removeRepo(options(), "a");
+    // One entry is damaged, another is fine.
+    const damaged = JSON.stringify({ format: 1, repos: { a: { path: a, worktreeFolder: ".tokama/wt" }, broken: { path: 3 } } });
+    writeFileSync(join(home, REMOVED_REPOS_FILE), damaged);
+    expect((await removeRepo(options(), "b")).ok).toBe(true);
+    expect([...(await loadRemovedRepos(home)).keys()]).toEqual(["a", "b"]);
+    expect(readFileSync(`${join(home, REMOVED_REPOS_FILE)}.invalid`, "utf8")).toBe(damaged);
+    // A file that is not JSON is kept whole, and the new note stands alone.
+    writeFileSync(join(home, REMOVED_REPOS_FILE), "not json");
+    expect((await removeRepo(options(), "c")).ok).toBe(true);
+    expect([...(await loadRemovedRepos(home)).keys()]).toEqual(["c"]);
+    expect(readFileSync(`${join(home, REMOVED_REPOS_FILE)}.invalid`, "utf8")).toBe("not json");
+  });
+
+  it("keeps the repo when the note file can't be read or written", async () => {
     const path = repo("a");
     await addRepo(options(), { path });
-    // A folder stands where the note file goes: replacing it fails.
+    // A folder stands where the note file goes: it can't be read, so no older note is taken for empty.
     mkdirSync(join(home, REMOVED_REPOS_FILE));
     expect(await removeRepo(options(), "a")).toMatchObject({ ok: false, error: { code: "write_failed" } });
     expect(await ids()).toEqual(["a"]);

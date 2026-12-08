@@ -296,7 +296,7 @@ export class RealEngine {
 
   /** How many items of the repo are not over: running, waiting for an answer or queued. Items that only read the repo count too. */
   unfinishedItems(repoId: RepoId): number {
-    return this.options.items.list().filter((item) => !item.deleted && item.outcome === undefined && item.repoIds.includes(repoId)).length;
+    return this.options.items.list().filter((item) => !item.deleted && item.outcome === undefined && (item.repoIds.includes(repoId) || item.reads?.some((read) => read.repoId === repoId) === true)).length;
   }
 
   /** Reads the config again, e.g. after repos.yaml changed. */

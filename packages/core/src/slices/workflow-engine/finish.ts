@@ -332,7 +332,8 @@ export function createFinisher(deps: FinishDeps): Finisher {
     const write = () => (gone === undefined ? discardWorktree(git, repo.path, worktree) : discardRemovedWorktree(git, gone, worktree));
     const discarded = await deps.aroundRefs(repo.path, [branchRef(worktree.branch)], write);
     if (!discarded.ok) {
-      const detail = `Cannot remove the worktree and branch: ${discarded.error.message.replace(/[.\s]+$/, "")}. Nothing else was removed.`;
+      // The refusals for a removed repo already say that nothing was removed, and end with what to do.
+      const detail = gone === undefined ? `Cannot remove the worktree and branch: ${discarded.error.message.replace(/[.\s]+$/, "")}. Nothing else was removed.` : `Cannot discard: ${discarded.error.message}`;
       return { type: "finish_failed", action: "discard", detail: scrub(detail, repo) };
     }
     // An item that read several repos worked in its own folder. Its read-only copies go next,
