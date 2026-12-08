@@ -960,6 +960,10 @@ describe("Merge: objects that do not match their ids", () => {
 
   it("does not choose the fast-forward by a walk through parent lines: a forged parent of the base commit changes nothing", SLOW, async () => {
     const { item, seed, main } = await movedBase();
+    // The forged parent makes a loop in the history, and git's own `merge --ff-only` walks it by commit date. The base tip and the item's commit
+    // were made just now; when the merge commit is made in the same second, git sometimes finds no merge base and refuses ("unrelated histories").
+    // Waiting past the second makes the merge commit the newest, so the walk is the same every run.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
     // The seed commit is the parent of the item's base. It is stored with a parent line that names the base branch's tip and a far future date,
     // so a walk from the item's commit would find the tip among its ancestors.
     const real = await plain(repo.path, "cat-file", "commit", seed);
