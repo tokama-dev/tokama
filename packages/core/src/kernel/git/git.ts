@@ -1,6 +1,7 @@
 import { copyFile, lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
+import { systemClock, type Clock } from "../clock/index.js";
 import { hasCode } from "../errno/index.js";
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
@@ -108,7 +109,14 @@ const FILTER_KEYS = ["clean", "smudge", "process"] as const;
  * a config hook that none of them runs. Not `write-tree` or `ls-files`: they compare index
  * entries with files and can run a clean filter.
  */
-const NO_DRIVER_COMMANDS: ReadonlySet<string> = new Set(["rev-parse", "for-each-ref"]);
+const NO_DRIVER_COMMANDS: ReadonlySet<string> = new Set(["rev-parse", "for-each-ref", "config"]);
+
+/** A probe result is reused for at most this long. */
+const PROBE_MAX_AGE_MS = 60_000;
+/** Each config file the probe cache fingerprints may be at most this big; a bigger one is never cached. */
+const PROBE_FILE_MAX_BYTES = 256 * 1024;
+/** Repos whose probe result is kept per `createGit` instance. */
+const PROBE_CACHE_SIZE = 64;
 
 export type GitErrorReason =
   /** git did not start (not installed, bad cwd). */
@@ -450,9 +458,66 @@ export interface GitOptions {
   readonly gitPath?: string;
   /** Per git call. Default: 120 s. */
   readonly timeoutMs?: number;
+  /** Ages the cached config probe. Default: the system clock. */
+  readonly clock?: Clock;
 }
 
 const STDERR_CAP = 4_000;
+
+/**
+ * The bytes of the files that decide what the config probe finds, read in-process: the `.git`
+ * pointer (when `.git` is a file), `<gitDir>/commondir`, `<commonDir>/config` and
+ * `<gitDir>/config.worktree`. An absent file is a value of its own. Two fingerprints are equal when
+ * the bytes are, never by mtime or size. `undefined` when the layout is not plain (a symlink, a
+ * file that is not a regular file, one over the size limit, a pointer that does not parse, no `.git`
+ * under `repo`): such a repo is never cached.
+ */
+async function configFingerprint(repo: string): Promise<string | undefined> {
+  const parts: string[] = [];
+  /** The bytes of a regular file as a lossless string; "absent" for a missing file (no real file has the same text: it starts with "=" and a length). */
+  const read = async (path: string): Promise<string | undefined> => {
+    const stat = await lstat(path).catch((cause: unknown) => (hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR") ? null : undefined));
+    if (stat === null) return "absent";
+    if (stat === undefined || !stat.isFile() || stat.size > PROBE_FILE_MAX_BYTES) return undefined;
+    const bytes = await readFile(path).catch(() => undefined);
+    // A file that grew after the stat is as unfit as one that was big.
+    if (bytes === undefined || bytes.length > PROBE_FILE_MAX_BYTES) return undefined;
+    return `=${bytes.length}:${bytes.toString("latin1")}`;
+  };
+  const dotGit = join(repo, ".git");
+  const top = await lstat(dotGit).catch(() => undefined);
+  if (top === undefined || top.isSymbolicLink()) return undefined;
+  let gitDir = dotGit;
+  if (top.isFile()) {
+    const pointer = await read(dotGit);
+    const target = pointer === undefined ? undefined : /^=\d+:gitdir: ?(.+?)\s*$/s.exec(pointer)?.[1];
+    if (pointer === undefined || target === undefined) return undefined;
+    parts.push(pointer);
+    gitDir = resolve(repo, target);
+  } else if (top.isDirectory()) {
+    parts.push("dir");
+  } else {
+    return undefined;
+  }
+  const commondir = await read(join(gitDir, "commondir"));
+  if (commondir === undefined) return undefined;
+  parts.push(commondir);
+  const commonTarget = /^=\d+:(.+?)\s*$/s.exec(commondir)?.[1];
+  const commonDir = commonTarget === undefined ? gitDir : resolve(gitDir, commonTarget);
+  for (const path of [join(commonDir, "config"), join(gitDir, "config.worktree")]) {
+    const bytes = await read(path);
+    if (bytes === undefined) return undefined;
+    parts.push(bytes);
+  }
+  return parts.join("\0");
+}
+
+/** What the config probe found for a repo, as read at `at` from config that had the bytes `fingerprint`. */
+interface ProbeEntry {
+  readonly fingerprint: string;
+  readonly at: number;
+  readonly overrides: { config: string[]; required: string[] };
+}
 
 /**
  * The untracked `paths` (relative to `repo`) to take into a snapshot, and what is left out. A
@@ -489,6 +554,7 @@ async function withinLimits(repo: string, paths: readonly string[], limits: Snap
 export function createGit(options: GitOptions): Git {
   const gitPath = options.gitPath ?? "git";
   const timeoutMs = options.timeoutMs ?? 120_000;
+  const clock = options.clock ?? systemClock;
   const safe = (config: readonly string[]) => config.flatMap((setting) => ["-c", setting]);
 
   /** Whether this git takes `--attr-source`; `git --version` is read once per wrapper. An unreadable version counts as no. */
@@ -558,11 +624,11 @@ export function createGit(options: GitOptions): Git {
   async function filterOverrides(
     repo: string,
     args: readonly string[],
-  ): Promise<GitResult<{ config: string[]; required: string[] }>> {
-    const listed = await raw(repo, ["config", "-z", "--show-scope", "--name-only", "--get-regexp", "^(filter|merge|hook)\\."]);
+  ): Promise<GitResult<{ config: string[]; required: string[]; includes: boolean }>> {
+    const listed = await raw(repo, ["config", "-z", "--show-scope", "--name-only", "--get-regexp", "^(filter|merge|hook|include|includeif)\\."]);
     if (!listed.ok) {
       // Exit 1: no filter configured.
-      if (listed.error.reason === "failed" && listed.error.exitCode === 1) return ok({ config: [], required: [] });
+      if (listed.error.reason === "failed" && listed.error.exitCode === 1) return ok({ config: [], required: [], includes: false });
       return err({ ...listed.error, args });
     }
     const fields = listed.value.split("\0");
@@ -570,9 +636,17 @@ export function createGit(options: GitOptions): Git {
     const mergeDrivers = new Set<string>();
     const hooks = new Set<string>();
     const required = new Set<string>();
+    // An `include.path` or `includeif.*.path` in the repo's own config pulls in a file that the
+    // fingerprint does not cover, so such a result is not reused. One in the global or system
+    // config is the engineer's own and does not count.
+    let includes = false;
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const scope = fields[i] ?? "";
       const name = fields[i + 1] ?? "";
+      if (name.startsWith("include.") || name.startsWith("includeif.")) {
+        if (scope !== "global" && scope !== "system") includes = true;
+        continue;
+      }
       const dot = name.lastIndexOf(".");
       if (name.startsWith("hook.")) {
         // A hook that config defines (git 2.54) runs whatever `core.hooksPath` says, from any scope.
@@ -611,7 +685,34 @@ export function createGit(options: GitOptions): Git {
         ...[...hooks].flatMap((hook) => [`hook.${hook}.enabled=false`, `hook.${hook}.event=`]),
       ],
       required: [...drivers].filter((driver) => required.has(driver)),
+      includes,
     });
+  }
+
+  /** Per repo path: the last probe result that may be reused (see `ProbeEntry`). */
+  const probes = new Map<string, ProbeEntry>();
+
+  /**
+   * The overrides for a call in `repo`. A probe result is reused only if the bytes of the repo's
+   * config files, read just now, equal the ones it was read from; its config has no include; it
+   * was found within PROBE_MAX_AGE_MS; and the files did not change while it was being found.
+   * An error is never stored.
+   */
+  async function overridesFor(repo: string, args: readonly string[]): Promise<GitResult<{ config: string[]; required: string[] }>> {
+    const before = await configFingerprint(repo);
+    const cached = probes.get(repo);
+    const age = cached === undefined ? 0 : clock.now() - cached.at;
+    if (before !== undefined && cached !== undefined && cached.fingerprint === before && age >= 0 && age <= PROBE_MAX_AGE_MS) return ok(cached.overrides);
+    probes.delete(repo);
+    const at = clock.now();
+    const probed = await filterOverrides(repo, args);
+    if (!probed.ok) return probed;
+    const { includes, ...overrides } = probed.value;
+    if (before !== undefined && !includes && (await configFingerprint(repo)) === before) {
+      probes.set(repo, { fingerprint: before, at, overrides });
+      if (probes.size > PROBE_CACHE_SIZE) probes.delete(probes.keys().next().value!);
+    }
+    return ok(overrides);
   }
 
   async function git(repo: string, args: readonly string[], extraEnv: Readonly<Record<string, string>> = {}, stdin?: string): Promise<GitResult<string>> {
@@ -625,7 +726,7 @@ export function createGit(options: GitOptions): Git {
     extraEnv: Readonly<Record<string, string>> = {},
     stdin?: string,
   ): Promise<GitResult<{ text: string; cut: boolean }>> {
-    const overrides = NO_DRIVER_COMMANDS.has(args[0] ?? "") ? ok({ config: [], required: [] }) : await filterOverrides(repo, args);
+    const overrides = NO_DRIVER_COMMANDS.has(args[0] ?? "") ? ok({ config: [], required: [] }) : await overridesFor(repo, args);
     if (!overrides.ok) return overrides;
     const result = await capped(repo, args, overrides.value.config, maxBytes, extraEnv, stdin);
     const { required } = overrides.value;

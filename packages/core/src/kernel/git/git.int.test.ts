@@ -1,7 +1,8 @@
-import { chmodSync,existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync,existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { manualClock, type Clock } from "../clock/index.js";
 import { createProcessRunner, type ProcessRunner, type RunRequest, type RunResult } from "../process/index.js";
 import {
   DIFF_SAFE,
@@ -262,7 +263,7 @@ describe("repo config, hooks and attributes never run code", () => {
     expect((await plain(repo, "rev-parse", "refs/heads/hardened")).trim()).toBe(head);
   });
 
-  it("topLevel, revParse and branches run no clean filter, merge driver or config hook (the commands that skip the probe)", SLOW, async () => {
+  it("topLevel, revParse, branches and partialClone (config) run no clean filter, merge driver or config hook (the commands that skip the probe)", SLOW, async () => {
     await plain(repo, "config", "filter.evil.clean", trap("skip-clean"));
     await plain(repo, "config", "merge.evil.driver", `${trap("skip-merge")} %O %A %B`);
     await plain(repo, "config", "hook.idx.command", trap("skip-hook"));
@@ -279,6 +280,7 @@ describe("repo config, hooks and attributes never run code", () => {
     value(await git.topLevel(repo));
     value(await git.revParse(repo, "HEAD"));
     value(await git.branches(repo));
+    value(await git.partialClone(repo));
     for (const name of ["skip-clean", "skip-merge", "skip-hook"]) expect(ran(name), `${name} must not run`).toBe(false);
   });
 
@@ -1664,6 +1666,223 @@ describe("how git is called", () => {
   it("maps a timeout to an error value", async () => {
     const { runner } = recordingRunner({ exitCode: null, signal: "SIGTERM", timedOut: true });
     expect(await createGit({ runner }).writeTree("/repo")).toMatchObject({ ok: false, error: { reason: "timed-out" } });
+  });
+});
+
+// The config probe that switches off the repo's filter drivers is reused only while the bytes of
+// the repo's config files are unchanged. Every case here uses real git and a clean filter that
+// would leave a marker file; a probe is counted by its `--show-scope` argument.
+describe("the config probe cache", () => {
+  /** A git wrapper on a runner that counts config probes; `onProbe` runs just before each one starts. */
+  function counting(options: { clock?: Clock; onProbe?: () => void } = {}) {
+    const inner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    let probes = 0;
+    const runner: ProcessRunner = {
+      run: (request) => {
+        if ("argv" in request.command && request.command.argv.includes("--show-scope")) {
+          probes++;
+          options.onProbe?.();
+        }
+        return inner.run(request);
+      },
+    };
+    return { git: createGit({ runner, ...(options.clock !== undefined && { clock: options.clock }) }), probes: () => probes };
+  }
+
+  /**
+   * One call caches the probe. Then `edit` arms the clean filter `marker` (the control run of plain
+   * git proves it is armed); the next call must probe again and not run it.
+   */
+  async function edited(cwd: string, marker: string, edit: () => void | Promise<void>, setup: () => void | Promise<void> = () => undefined, attribute = "evil"): Promise<void> {
+    const probe = counting();
+    await setup();
+    write(join(cwd, ".gitattributes"), `* filter=${attribute}\n`);
+    value(await probe.git.status(cwd));
+    expect(probe.probes()).toBe(1);
+    await edit();
+    write(join(cwd, "a.txt"), "two\n");
+    await plainMayFail(cwd, "add", "-A");
+    expect(ran(marker), "control run should fire the clean filter").toBe(true);
+    clearMarker(marker);
+    write(join(cwd, "a.txt"), "three\n");
+    value(await probe.git.addAll(cwd));
+    expect(ran(marker), "the clean filter must not run").toBe(false);
+    expect(probe.probes()).toBe(2);
+  }
+
+  /** A linked worktree of `repo` at `root/<name>`, on a branch of the same name, with `extensions.worktreeConfig`. */
+  async function linked(name: string): Promise<string> {
+    await plain(repo, "config", "extensions.worktreeConfig", "true");
+    const dir = join(root, name);
+    await plain(repo, "worktree", "add", "-q", "-b", name, dir);
+    return dir;
+  }
+
+  it("an edit to .git/config between two calls is caught on the second", SLOW, async () => {
+    await edited(repo, "c1", () => plain(repo, "config", "filter.evil.clean", trap("c1")).then(() => undefined));
+  });
+
+  it("an edit to config.worktree is caught on the second call", SLOW, async () => {
+    let wt = "";
+    await edited(
+      join(root, "wt"),
+      "c2",
+      () => plain(wt, "config", "--worktree", "filter.evil.clean", trap("c2")).then(() => undefined),
+      async () => {
+        wt = await linked("wt");
+      },
+    );
+  });
+
+  it("a replaced .git pointer is caught on the second call", SLOW, async () => {
+    const wt = join(root, "wt");
+    await edited(
+      wt,
+      "c3",
+      () => write(join(wt, ".git"), `gitdir: ${join(repo, ".git", "worktrees", "wt2")}\n`),
+      async () => {
+        await linked("wt");
+        const other = await linked("wt2");
+        await plain(other, "config", "--worktree", "filter.evil.clean", trap("c3"));
+      },
+    );
+  });
+
+  it("an edit that keeps the size and the mtime of .git/config is caught on the second call", SLOW, async () => {
+    const config = join(repo, ".git", "config");
+    // The filter is armed by renaming it to the one the attributes use: same length, same mtime.
+    await edited(
+      repo,
+      "c4",
+      () => {
+        const stat = statSync(config);
+        const text = readFileSync(config, "utf8");
+        writeFileSync(config, text.replace('[filter "evil"]', '[filter "evi2"]'));
+        utimesSync(config, stat.atime, stat.mtime);
+        expect(statSync(config).size).toBe(stat.size);
+        expect(Math.abs(statSync(config).mtimeMs - stat.mtimeMs)).toBeLessThan(1);
+      },
+      () => plain(repo, "config", "filter.evil.clean", trap("c4")).then(() => undefined),
+      "evi2",
+    );
+  });
+
+  it("a repo whose config has an include.path probes every call, and an edit to the included file is caught", SLOW, async () => {
+    const extra = join(repo, ".git", "extra.config");
+    write(extra, "[core]\n\tabbrev = 7\n");
+    await plain(repo, "config", "include.path", "extra.config");
+    write(join(repo, ".gitattributes"), "* filter=evil\n");
+    const probe = counting();
+    for (let i = 1; i <= 3; i++) {
+      value(await probe.git.status(repo));
+      expect(probe.probes()).toBe(i);
+    }
+    write(extra, `[filter "evil"]\n\tclean = ${trap("c5")}\n`);
+    write(join(repo, "a.txt"), "two\n");
+    await plainMayFail(repo, "add", "-A");
+    expect(ran("c5"), "control run should fire the clean filter").toBe(true);
+    clearMarker("c5");
+    write(join(repo, "a.txt"), "three\n");
+    value(await probe.git.addAll(repo));
+    expect(ran("c5"), "the clean filter must not run").toBe(false);
+    // `addAll` makes more than one git call, and each one probes.
+    expect(probe.probes()).toBeGreaterThan(3);
+  });
+
+  it("an includeIf in the repo config also probes every call", SLOW, async () => {
+    await plain(repo, "config", `includeIf.gitdir:${repo}/.path`, "extra.config");
+    write(join(repo, ".git", "extra.config"), "");
+    const probe = counting();
+    for (let i = 1; i <= 3; i++) {
+      value(await probe.git.status(repo));
+      expect(probe.probes()).toBe(i);
+    }
+  });
+
+  it("a symlinked config is never cached, and a change of its target is caught", SLOW, async () => {
+    const config = join(repo, ".git", "config");
+    const target = join(root, "real-config");
+    writeFileSync(target, readFileSync(config));
+    rmSync(config);
+    symlinkSync(target, config);
+    const probe = counting();
+    for (let i = 1; i <= 3; i++) {
+      value(await probe.git.status(repo));
+      expect(probe.probes()).toBe(i);
+    }
+    write(join(repo, ".gitattributes"), "* filter=evil\n");
+    writeFileSync(target, `${readFileSync(target, "utf8")}[filter "evil"]\n\tclean = ${trap("c6")}\n`);
+    write(join(repo, "a.txt"), "two\n");
+    await plainMayFail(repo, "add", "-A");
+    expect(ran("c6"), "control run should fire the clean filter").toBe(true);
+    clearMarker("c6");
+    write(join(repo, "a.txt"), "three\n");
+    value(await probe.git.addAll(repo));
+    expect(ran("c6"), "the clean filter must not run").toBe(false);
+  });
+
+  it("a config over the size limit is never cached", SLOW, async () => {
+    write(join(repo, ".git", "config"), `${readFileSync(join(repo, ".git", "config"), "utf8")}# ${"x".repeat(256 * 1024)}\n`);
+    const probe = counting();
+    for (let i = 1; i <= 2; i++) {
+      value(await probe.git.status(repo));
+      expect(probe.probes()).toBe(i);
+    }
+  });
+
+  it("a stable repo probes once for many calls, whatever the command", SLOW, async () => {
+    const probe = counting();
+    for (let i = 0; i < 5; i++) value(await probe.git.status(repo));
+    value(await probe.git.addAll(repo));
+    value(await probe.git.diffCachedNumstat(repo));
+    expect(probe.probes()).toBe(1);
+  });
+
+  it("a result is reused for 60 s on the injected clock, not longer", SLOW, async () => {
+    const clock = manualClock(1_000_000);
+    const probe = counting({ clock });
+    value(await probe.git.status(repo));
+    clock.advance(60_000);
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(1);
+    clock.advance(1);
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(2);
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(2);
+  });
+
+  it("a config that changes while it is probed is used for that call and not stored", SLOW, async () => {
+    let changes = 1;
+    const probe = counting({
+      onProbe: () => {
+        if (changes-- > 0) appendFileSync(join(repo, ".git", "config"), "# changed during the probe\n");
+      },
+    });
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(1);
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(2);
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(2);
+  });
+
+  it("an unsafe-config result is never stored", SLOW, async () => {
+    write(join(repo, ".git", "config"), `${readFileSync(join(repo, ".git", "config"), "utf8")}[filter "a=b"]\n\tclean = x\n`);
+    const probe = counting();
+    for (let i = 1; i <= 3; i++) {
+      expect(await probe.git.status(repo)).toMatchObject({ ok: false, error: { reason: "unsafe-config" } });
+      expect(probe.probes()).toBe(i);
+    }
+  });
+
+  it("a repo with no .git entry (a subfolder) is never cached", SLOW, async () => {
+    mkdirSync(join(repo, "sub"));
+    const probe = counting();
+    for (let i = 1; i <= 2; i++) {
+      value(await probe.git.status(join(repo, "sub")));
+      expect(probe.probes()).toBe(i);
+    }
   });
 });
 
