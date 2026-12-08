@@ -20,7 +20,7 @@ import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
 import { appendTextSync, isThere, readTextFile, readTextHead, readTextTail, replaceTextSync } from "../../kernel/fs-safe/index.js";
-import { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage, type DiffEntry, type Git, type TreeChange } from "../../kernel/git/index.js";
+import { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage, type DiffEntry, type ForgedObject, type Git, type TreeChange } from "../../kernel/git/index.js";
 import type { AgentRuntime, ToolLimits } from "../../kernel/ports/index.js";
 import type { ProcessRunner } from "../../kernel/process/index.js";
 import type { ProcessTable } from "../../kernel/process/leftover.js";
@@ -340,6 +340,10 @@ const COMMIT_ANYWAY = choice("commit_anyway", "Commit anyway");
 const INCLUDE_SETUP = choice("include_setup_files", "Include setup's files in the commit");
 /** The answer to a failed commit: the same tree is committed again, and no agent runs. */
 const COMMIT_AGAIN = choice("commit_again", "Commit again");
+/** The answer to objects that do not match their ids: the same check again, and no agent runs. It marks no tree as accepted. */
+const CHECK_AGAIN = choice("check_again", "Check again");
+/** How many objects the question about forged objects lists. */
+const FORGED_LISTED = 20;
 const LEAVE_SETUP = choice("leave_setup_files", "Finish with no change");
 
 /**
@@ -1404,13 +1408,38 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
-   * Compares a staged tree with the base commit and writes the protected paths it changes to the
-   * item's files. Nothing asks and nothing stops; only a diff that cannot be read fails.
+   * Asks about objects whose content does not hash to their id: an agent can write other content
+   * at the path of an object, and git does not notice, so the diff shown would not be the change
+   * committed. No tree is on the question, so no diff is shown. Check again reads them again and
+   * runs no agent (see `nextAfter`); nothing is repaired here.
+   */
+  const askForged = (ctx: Context, forged: readonly ForgedObject[]): Next => {
+    // The sentence that says what to do comes before the list: a question holds DETAIL_MAX characters, and the list is what gives way.
+    const head = "The objects behind the change do not match their ids, so the diff may not be the change committed. Run git fsck in the repo to list them; Tokama does not repair them.";
+    const listed: string[] = [];
+    let room = DETAIL_MAX - head.length - "\nand 99999 more".length;
+    for (const object of forged.slice(0, FORGED_LISTED)) {
+      const line = `${object.kind} ${object.id.slice(0, 12)} ${cutText(object.path, 100)}${object.why === "missing" ? " (missing)" : ""}`;
+      if (line.length + 1 > room) break;
+      listed.push(line);
+      room -= line.length + 1;
+    }
+    const text = [head, ...listed, ...(forged.length > listed.length ? [`and ${forged.length - listed.length} more`] : [])].join("\n");
+    // An attempt still open (the agent has run) keeps its place: Check again continues it, with no new agent call.
+    append(ctx.item.id, [decision("tamper", openAttempt(store.get(ctx.item.id)!)?.step.id, [CHECK_AGAIN, STOP], text)]);
+    return WAIT;
+  };
+
+  /**
+   * Compares a staged tree with the base commit, checks that every object the comparison reads
+   * hashes to its id, and writes the protected paths the tree changes to the item's files. A diff
+   * that cannot be read fails; objects that do not match ask (see `askForged`).
    */
   const recordTree = async (ctx: Context, worktree: Worktree, tree: string, fail: (text: string) => Next): Promise<Next | undefined> => {
-    const changes = await git.diffTreeRaw(worktree.path, worktree.baseCommit, tree);
+    const changes = await git.diffTreeChecked(worktree.path, worktree.baseCommit, tree);
     if (!changes.ok) return fail(`Cannot compare the changes with the base commit: ${changes.error.message}`);
-    const findings = protectedInTree(changes.value);
+    if (changes.value.forged.length > 0) return askForged(ctx, changes.value.forged);
+    const findings = protectedInTree(changes.value.changes);
     if (findings.length > 0) writeItemFile(ctx.item.id, `protected-${tree.slice(0, 12)}.txt`, `${describeFindings(findings)}\n`);
     return undefined;
   };
@@ -2908,8 +2937,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       case "plan_approval":
         if (asked.stepId === undefined || asked.stepId !== item.currentStepId) return carryOn();
         return chosen === APPROVE.id ? { kind: "pass", stepId: asked.stepId } : { kind: "attempt", stepId: asked.stepId };
-      case "tamper":
+      case "tamper": {
+        // The attempt that asked is still open: the check reads the objects again from where it stopped, and no agent runs.
+        const open = openAttempt(item);
+        if (chosen === CHECK_AGAIN.id && open !== undefined && open.step.id === asked.stepId) return { kind: "after_agent", stepId: open.step.id, attempt: open.attempt.attempt };
         return carryOn();
+      }
       case "findings_ready":
         // Done delivers the findings (the attempt that wrote them already passed); a follow-up runs the step again.
         if (asked.stepId === undefined || asked.stepId !== item.currentStepId) return carryOn();

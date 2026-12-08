@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import { copyFile, lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -8,6 +8,7 @@ import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-fil
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
 import { DIFF_LIMITS } from "../schemas/diff.js";
+import { forgedObjects, planObjects, readObjects, TREE_MODE, type ForgedObject, type ObjectReading } from "./objects.js";
 
 // A repo's config, hooks and attributes may be written by an agent or come from a cloned repo.
 // None of them may make Tokama's own git calls run code. Every call gets these settings:
@@ -296,6 +297,14 @@ export interface Git {
   diffCachedNumstat(repo: string): Promise<GitResult<NumstatEntry[]>>;
   /** `diff-tree -r -z --raw --no-abbrev --no-renames <from> <to>`: every path that differs, with blob ids. */
   diffTreeRaw(repo: string, from: string, to: string): Promise<GitResult<TreeChange[]>>;
+  /**
+   * `diffTreeRaw` for the commit `from` and the tree `to`, and a check that every object the diff
+   * between them reads has content that hashes to its id: the two commits' trees, each tree and blob
+   * on both sides, and the `.gitattributes` of `from` on the way to a changed path (see `planObjects`).
+   * `changes` is the list `diffTreeRaw` gives; `forged` is empty when the check passes. Two git
+   * processes. Nothing is repaired.
+   */
+  diffTreeChecked(repo: string, from: string, to: string): Promise<GitResult<{ readonly changes: TreeChange[]; readonly forged: ForgedObject[] }>>;
   /** Unified diff from one tree (or commit) to another; no rename detection. On git 2.41 or newer attributes come from `from` only. */
   diffTrees(repo: string, from: string, to: string): Promise<GitResult<string>>;
   /**
@@ -609,6 +618,8 @@ export function createGit(options: GitOptions): Git {
     maxBytes: number,
     extraEnv: Readonly<Record<string, string>> = {},
     stdin?: string,
+    /** Reads the stdout file in place of `maxBytes`, while it exists. For output that is bytes, not text. It must not throw. */
+    readStdout?: (file: string) => Promise<{ text: string; cut: boolean }>,
   ): Promise<GitResult<{ text: string; cut: boolean }>> {
     const dir = await mkdtemp(join(tmpdir(), "tokama-git-"));
     try {
@@ -633,7 +644,7 @@ export function createGit(options: GitOptions): Git {
       const failure = (reason: GitErrorReason, exitCode: number | null, message: string, stdout?: string): GitResult<never> =>
         err({ reason, args, exitCode, message, ...(stdout !== undefined && { stdout: stdout.slice(0, STDERR_CAP) }) });
       if (result.kind === "not-started") return failure("spawn-error", null, result.message);
-      const stdout = Number.isFinite(maxBytes) ? await readPrefix(stdoutFile, maxBytes) : { text: await readFile(stdoutFile, "utf8"), cut: false };
+      const stdout = readStdout !== undefined ? await readStdout(stdoutFile) : Number.isFinite(maxBytes) ? await readPrefix(stdoutFile, maxBytes) : { text: await readFile(stdoutFile, "utf8"), cut: false };
       // Some failures are reported on stdout only (commit: "nothing to commit").
       const message = (stderr.length > 0 ? stderr.join("\n") : stdout.text).slice(0, STDERR_CAP);
       if (result.timedOut) return failure("timed-out", result.exitCode, message);
@@ -758,10 +769,11 @@ export function createGit(options: GitOptions): Git {
     maxBytes: number,
     extraEnv: Readonly<Record<string, string>> = {},
     stdin?: string,
+    readStdout?: (file: string) => Promise<{ text: string; cut: boolean }>,
   ): Promise<GitResult<{ text: string; cut: boolean }>> {
     const overrides = NO_DRIVER_COMMANDS.has(args[0] ?? "") ? ok({ config: [], required: [] }) : await overridesFor(repo, args);
     if (!overrides.ok) return overrides;
-    const result = await capped(repo, args, overrides.value.config, maxBytes, extraEnv, stdin);
+    const result = await capped(repo, args, overrides.value.config, maxBytes, extraEnv, stdin, readStdout);
     const { required } = overrides.value;
     const refusedRequired =
       !result.ok &&
@@ -874,6 +886,30 @@ export function createGit(options: GitOptions): Git {
     async diffTreeRaw(repo, from, to) {
       const args = ["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", WITH_SUBMODULES, from, to, "--"];
       return refuseOption(args, from, to) ?? map(git(repo, args), parseDiffTreeRaw);
+    },
+    async diffTreeChecked(repo, from, to) {
+      // `-t` lists the trees on the way too; the changes a caller sees are the files, as `diffTreeRaw` lists them.
+      const args = ["diff-tree", "-r", "-t", "-z", "--raw", "--no-abbrev", "--no-renames", WITH_SUBMODULES, from, to, "--"];
+      const refused = refuseOption(args, from, to);
+      if (refused !== undefined) return refused;
+      const listed = await git(repo, args);
+      if (!listed.ok) return listed;
+      const entries = parseDiffTreeRaw(listed.value);
+      const plan = planObjects(from, to, entries);
+      const read: { readings?: ObjectReading[]; problem?: string } = {};
+      // The ids are asked as written: a replace ref must not stand in for an object (the check is of the stored bytes).
+      const batch = ["cat-file", "--batch", "-z"];
+      const asked = await gitCapped(repo, batch, 0, { GIT_NO_REPLACE_OBJECTS: "1" }, plan.stdin, async (file) => {
+        try {
+          read.readings = await readObjects(createReadStream(file, { highWaterMark: 256 * 1024 }), plan.requests);
+        } catch (cause) {
+          read.problem = cause instanceof Error ? cause.message : String(cause);
+        }
+        return { text: "", cut: false };
+      });
+      if (!asked.ok) return asked;
+      if (read.readings === undefined) return err({ reason: "failed", args: batch, exitCode: 0, message: `cannot read the objects of the change: ${read.problem ?? "no output"}` });
+      return ok({ changes: entries.filter((entry) => entry.oldMode !== TREE_MODE && entry.newMode !== TREE_MODE), forged: forgedObjects(read.readings) });
     },
     async diffFiles(repo, from, to) {
       const attrs = await attributesFrom(from);
