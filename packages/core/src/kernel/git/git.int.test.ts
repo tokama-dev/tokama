@@ -660,7 +660,7 @@ describe("API on a real repo", () => {
     const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
     const runner: ProcessRunner = {
       run: (request) => {
-        const words = request.command.argv.slice(1).join(" ");
+        const words = "argv" in request.command ? request.command.argv.slice(1).join(" ") : "";
         if (!words.includes("--get-regexp")) started.push(words);
         return real.run(request);
       },
@@ -960,7 +960,7 @@ describe("API on a real repo", () => {
     value(await git.worktreeAdd(repo, worktree, "item-count", "HEAD"));
     const started: string[] = [];
     const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
-    const counting: ProcessRunner = { run: (request) => (started.push(request.command.argv.slice(1).join(" ")), real.run(request)) };
+    const counting: ProcessRunner = { run: (request) => (started.push("argv" in request.command ? request.command.argv.slice(1).join(" ") : ""), real.run(request)) };
     value(await createGit({ runner: counting }).blockPush(repo, worktree));
     // remote, the listing, the extension, one `get-url` per remote, the path of the config file, its read-back; the config probe is not counted.
     const calls = started.filter((line) => !line.includes("--get-regexp"));
