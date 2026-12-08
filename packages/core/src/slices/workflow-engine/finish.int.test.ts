@@ -814,6 +814,27 @@ describe("Merge: objects that do not match their ids", () => {
     expect((await run(moved, "merge")).finish?.warning).toBeUndefined();
   });
 
+  it("does not delete the item's branch when only a forged ancestor says its commit is in the base branch", SLOW, async (ctx) => {
+    const older = await plain(repo.path, "rev-parse", "main");
+    writeFileSync(join(repo.path, "pre.txt"), "pre\n");
+    await plain(repo.path, "add", "pre.txt");
+    await plain(repo.path, "commit", "-q", "-m", "pre");
+    const item = await doneItem();
+    const main = await plain(repo.path, "rev-parse", "main");
+    // The commit before the base branch's last one is stored again with the item's commit as a parent, and far-future dates so a walk by date reaches it first.
+    const real = await plain(repo.path, "cat-file", "commit", older);
+    const forged = real.replace(/^(tree .*\n)/, `$1parent ${commitOf(item)}\n`).replace(/> \d+ ([+-]\d{4})/g, "> 4102444800 $1");
+    forge(older, `${forged}\n`, "commit");
+    // Some gits do not follow the forged parent line (the walk differs by version): the attack cannot happen there.
+    if ((await tryGit(repo.path, "merge-base", "--is-ancestor", commitOf(item), main)).code !== 0) return ctx.skip("this git does not walk the forged parent line, so the forged ancestor makes no difference");
+    const done = await run(item, "merge");
+    // The forged copy makes a loop (item, base, forged commit, item): git lists no commit between the two, so the chain is broken.
+    expect(done.finish?.failed?.detail).toMatch(/^Tokama could not confirm that the item's commit \w{7} is in the history of \w{7}: the commits between them do not lead from one to the other\. Nothing was merged or removed\./);
+    expect(done.finish?.merged).toBeUndefined();
+    expect(existsSync(wtPath(item))).toBe(true);
+    expect(await branchExists(item.worktrees[0]!.branch)).toBe(true);
+  });
+
   it("refuses when a commit between the item's commit and the base tip does not hash to its id, and removes nothing", SLOW, async () => {
     const item = await doneItem();
     for (const name of ["p.txt", "q.txt"]) {
