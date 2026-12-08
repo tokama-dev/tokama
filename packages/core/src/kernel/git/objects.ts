@@ -378,6 +378,13 @@ export function planWritten(ids: readonly string[], tree: string, nonce = random
   return planOf(state, nonce);
 }
 
+/** Commits to hash by their ids, each kept whole (a commit's parent lines are all that is read). */
+export function planCommits(ids: readonly string[], nonce = randomBytes(16).toString("hex")): ObjectPlan {
+  const state = newPlan();
+  for (const id of new Set(ids)) state.requests.push({ name: id, id, kind: "commit", path: "(commit)", keep: "all" });
+  return planOf(state, nonce);
+}
+
 /** The id the bytes of a tree name for `.gitattributes` (a name is held to its exact text), or undefined when they name none. */
 export function attributesIdIn(tree: Buffer, rawLength: number): string | undefined {
   let pos = 0;

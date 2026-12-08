@@ -349,7 +349,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
         const write = () => mergeItem(git, repo, worktree, { id: item.id, title: workHeadline(item) ?? item.title, commit: commit! }, setupFiles);
         const merged = await deps.aroundRefs(repo.path, [branchRef(repo.baseBranch), branchRef(worktree.branch)], write);
         if (!merged.ok) return failed(merged.error.message, merged.error.reason);
-        const { detail } = merged.value;
+        const { detail, warning } = merged.value;
         return {
           type: "merged",
           repoId: repo.id,
@@ -357,6 +357,7 @@ export function createFinisher(deps: FinishDeps): Finisher {
           commit: merged.value.commit,
           worktreeRemoved: merged.value.worktreeRemoved,
           ...(detail !== undefined && { detail: scrub(detail, repo) }),
+          ...(warning !== undefined && { warning: scrub(warning, repo) }),
         };
       }
       case "pull_request": {

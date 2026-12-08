@@ -275,6 +275,7 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
   const hosted = worktree?.pushUrl === undefined ? undefined : hostedRepo(worktree.pushUrl);
   const failed = stored?.failed && cut(stored.failed.detail, 500);
   const detail = cut(stored?.detail, 500);
+  const warning = cut(stored?.warning, 500);
   return {
     ...(stored?.running !== undefined && { running: stored.running }),
     ...(stored?.merged !== undefined && { merged: { baseBranch: stored.merged.baseBranch, commit: stored.merged.commit } }),
@@ -294,6 +295,7 @@ function toFinish(item: StoredItem): ItemRecord["finish"] {
       }),
     ...(stored?.at !== undefined && { at: stored.at }),
     ...(detail !== undefined && { detail }),
+    ...(warning !== undefined && { warning }),
     ...(hosted !== undefined && { pushTarget: `${hosted.host}/${hosted.owner}/${hosted.name}` }),
   };
 }

@@ -319,6 +319,8 @@ const MergedSchema = z.strictObject({
   /** Whether the worktree and branch were removed; a worktree with changes is kept. */
   worktreeRemoved: z.boolean(),
   detail: z.string().min(1).max(500).optional(),
+  /** The merge is done, but the checkout holds other content than the merge wrote (or a file could not be read to check it). Kept for good: no later action clears it. */
+  warning: z.string().min(1).max(500).optional(),
 });
 /** Open PR's push succeeded: the item's branch is on the remote, whatever the pull request step does next. */
 const BranchPushedSchema = z.strictObject({ type: z.literal("branch_pushed"), repoId: RepoIdSchema });
@@ -545,6 +547,8 @@ export const StoredFinishSchema = z.strictObject({
   at: EpochMsSchema.optional(),
   /** A note on the last result, e.g. why a merged item's worktree was kept. */
   detail: z.string().optional(),
+  /** What the check of the checkout found after the merge; stays when a later action starts. */
+  warning: z.string().optional(),
 });
 
 export const StoredItemSchema = z.strictObject({
