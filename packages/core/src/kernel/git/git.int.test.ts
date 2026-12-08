@@ -654,6 +654,33 @@ describe("API on a real repo", () => {
     expect(await plain(repo, "log", "-1", "--format=%s")).toBe("--message that looks like an option\n");
   });
 
+  it("replaceRefs names each replace ref with the object it names: loose, packed, a hand-written packed line, and none", SLOW, async () => {
+    const git1 = join(repo, ".git");
+    expect([...value(await git.replaceRefs(git1))]).toEqual([]);
+    const blob = async (text: string) => {
+      write(join(root, "blob.txt"), text);
+      return (await plain(repo, "hash-object", "-w", join(root, "blob.txt"))).trim();
+    };
+    const [a, b, c, d] = [await blob("a\n"), await blob("b\n"), await blob("c\n"), await blob("d\n")];
+    await plain(repo, "replace", a, b);
+    await plain(repo, "pack-refs", "--all");
+    await plain(repo, "replace", c, d);
+    // A line written into packed-refs by hand, the way an agent with a shell can.
+    appendFileSync(join(git1, "packed-refs"), `${d} refs/replace/${"f".repeat(40)}\n`);
+    expect(value(await git.replaceRefs(git1))).toEqual(new Map([[a, b], [c, d], ["f".repeat(40), d]]));
+    // The same name pointed at another object is a new value.
+    await plain(repo, "replace", "-f", a, d);
+    expect(value(await git.replaceRefs(git1)).get(a)).toBe(d);
+  });
+
+  it("replaceRefs works with the git dir as the folder under safe.bareRepository=explicit", SLOW, async () => {
+    write(join(home, ".gitconfig"), "[safe]\n\tbareRepository = explicit\n");
+    write(join(root, "blob.txt"), "a\n");
+    const a = (await plain(repo, "hash-object", "-w", join(root, "blob.txt"))).trim();
+    await plain(repo, "update-ref", `refs/replace/${a}`, a);
+    expect(value(await git.replaceRefs(join(repo, ".git"))).get(a)).toBe(a);
+  });
+
   /** A `Git` on a runner that records the git commands it starts (the config probe left out). */
   function countingGit(): { git: Git; started: string[] } {
     const started: string[] = [];

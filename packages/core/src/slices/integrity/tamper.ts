@@ -1,6 +1,7 @@
 // Tamper checks: hash the files that steer git before a step and again after it; any difference
 // is a tamper event that names the files. Hashed:
-// - the shared git dir's config, config.worktree, hooks/ and info/ attributes and exclude, the
+// - the shared git dir's config, config.worktree, hooks/ and info/ attributes, exclude and grafts,
+//   objects/info/alternates, one digest of all replace refs (refs/replace/*), the
 //   worktree's config.worktree and HEAD, the item branch's commit, and the worktree's `.git`
 //   file. These steer Tokama's own git calls and what gets committed; a commit or checkout made
 //   by an agent or a check moves HEAD or the branch. The config files count by the entries git
@@ -77,16 +78,22 @@ const MAX_INCLUDED_FILES = 50;
 const MAX_INCLUDE_BYTES = 1024 * 1024;
 const SHARED_GIT_DIRS = ["hooks"];
 
-/** One entry per replace ref, from git so a ref in packed-refs counts too: the hash is the object it names. */
+/**
+ * One entry, `refs/replace`, for all replace refs, so a repo with thousands of them keeps a small
+ * baseline: the hash covers the sorted `name object` listing from git (a ref in packed-refs counts
+ * too). No entry when there is none. The names behind the hash are in `sharedGitSettings`.
+ */
 async function addReplaceRefs(git: Git, commonDir: string, hashes: Map<string, ProtectedFile & { hash: string }>): Promise<Result<void, IntegrityError>> {
   const refs = await git.replaceRefs(commonDir);
   if (!refs.ok) return err({ message: `cannot list replace refs: ${refs.error.message}` });
-  for (const [id, target] of refs.value) {
-    const path = `refs/replace/${id}`;
-    hashes.set(`git:${path}`, { area: "git", path, category: "git", hash: `object:${target}` });
-  }
+  if (refs.value.size === 0) return ok(undefined);
+  const listing = [...refs.value].map(([id, target]) => `${id} ${target}\n`).sort().join("");
+  hashes.set("git:refs/replace", { area: "git", path: "refs/replace", category: "git", hash: `refs:${sha256Hex(listing)}` });
   return ok(undefined);
 }
+
+/** The most replace refs `sharedGitSettings` names; past it a change is said by count. */
+export const REPLACE_REFS_LISTED = 200;
 
 const toPosix = (path: string) => path.split(sep).join("/");
 
@@ -328,10 +335,14 @@ export async function sharedGitSettings(
   git: Git,
   repoPath: string,
   textMax = 2_000,
-): Promise<Result<{ settings: GitSetting[]; hooks: Record<string, string> }, IntegrityError>> {
+): Promise<Result<{ settings: GitSetting[]; hooks: Record<string, string>; replaceRefs: ReplaceRefs }, IntegrityError>> {
   const dirs = await git.gitDirs(repoPath);
   if (!dirs.ok) return err({ message: `cannot find the repo's git dir: ${dirs.error.message}` });
   const { commonDir } = dirs.value;
+  const refs = await git.replaceRefs(commonDir);
+  if (!refs.ok) return err({ message: `cannot list replace refs: ${refs.error.message}` });
+  const names = [...refs.value].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, REPLACE_REFS_LISTED);
+  const replaceRefs: ReplaceRefs = { total: refs.value.size, listed: Object.fromEntries(names) };
   const settings: GitSetting[] = [];
   for (const file of ["config", "config.worktree"]) {
     const full = join(commonDir, file);
@@ -351,7 +362,13 @@ export async function sharedGitSettings(
       hooks[path] = read.ok ? read.value.slice(0, textMax) : "(not readable as text)";
     }
   }
-  return ok({ settings, hooks });
+  return ok({ settings, hooks, replaceRefs });
+}
+
+/** The replace refs of a repo: how many there are, and the first `REPLACE_REFS_LISTED` by name (the id each stands in for to the object it names). */
+export interface ReplaceRefs {
+  readonly total: number;
+  readonly listed: Readonly<Record<string, string>>;
 }
 
 /** What changed in the protected set between two hashings, sorted; empty when nothing did. */

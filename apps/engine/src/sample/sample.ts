@@ -192,7 +192,7 @@ export class SampleEngine {
         return this.finishItem(command.itemId, command.action);
       case "accept_git_changes":
         // The sample items touch no repo, so no Finish action is ever refused for its git config.
-        return err({ code: "invalid_state", message: "No Finish action was refused for changed git config or hooks." });
+        return err({ code: "invalid_state", message: "No Finish action was refused for changed git config, hooks or object redirects." });
       case "refresh_pr_state":
         // No code host is asked: a sample pull request stays as it is.
         return this.store.get(command.itemId)?.finish?.pullRequest === undefined ? err({ code: "invalid_state", message: "The item has no pull request." }) : ok(null);

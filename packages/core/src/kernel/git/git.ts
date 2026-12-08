@@ -253,7 +253,7 @@ export interface Git {
   branches(repo: string): Promise<GitResult<string[]>>;
   /** `for-each-ref refs/heads refs/tags`: full ref name to the object id it points at (an annotated tag's own object), or "<id> -> <ref>" for a ref that is a link to another. */
   refs(repo: string): Promise<GitResult<ReadonlyMap<string, string>>>;
-  /** `for-each-ref refs/replace`: the id each replace ref stands in for (the name after `refs/replace/`) to the object it names, loose or packed. */
+  /** `for-each-ref refs/replace` in the git dir `repo` names (a `.git` folder, not a working folder): the name after `refs/replace/` to the object the ref names, loose or packed. */
   replaceRefs(repo: string): Promise<GitResult<ReadonlyMap<string, string>>>;
   /**
    * `symbolic-ref -q refs/remotes/<remote>/HEAD`: the branch the remote's HEAD points at as last
@@ -825,7 +825,8 @@ export function createGit(options: GitOptions): Git {
         return refs;
       }),
     replaceRefs: (repo) =>
-      map(git(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/replace"]), (out) => {
+      // `repo` is the shared git dir itself: named by GIT_DIR, because git 2.38 to 2.43 refuse it as a working folder under `safe.bareRepository=explicit`.
+      map(git(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/replace"], { GIT_DIR: repo }), (out) => {
         const refs = new Map<string, string>();
         for (const line of out.split("\n")) {
           const [target = "", name = ""] = line.split(" ");

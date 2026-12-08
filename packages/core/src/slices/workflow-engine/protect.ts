@@ -28,7 +28,7 @@ export function steeringEntries(hashes: ProtectedHashes, branch: string): Steeri
  * left out, since the worktree may be gone by now.
  */
 export const sharedEntries = (entries: readonly SteeringEntry[]): SteeringEntry[] =>
-  entries.filter((e) => e.area === "git" && e.category === "git" && e.path !== "HEAD" && !e.path.startsWith("worktrees/") && (!e.path.startsWith("refs/") || e.path.startsWith("refs/replace/")));
+  entries.filter((e) => e.area === "git" && e.category === "git" && e.path !== "HEAD" && !e.path.startsWith("worktrees/") && (!e.path.startsWith("refs/") || e.path === "refs/replace"));
 
 export function digestOf(entries: readonly SteeringEntry[]): string {
   return sha256Hex(JSON.stringify(entries.map((e) => [e.key, e.hash])));

@@ -8,6 +8,7 @@ export {
   sharedGitHashes,
   sharedGitSettings,
   type GitSetting,
+  type ReplaceRefs,
   tamperChanges,
   type IntegrityError,
   type ProtectedArea,
