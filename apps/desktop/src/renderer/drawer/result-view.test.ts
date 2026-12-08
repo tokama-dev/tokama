@@ -339,8 +339,8 @@ describe("the change and the risk of a done task", () => {
     it("says a git config change once, with its before and after", () => {
       const record = item([build], { change: small, setupWrote: { files: [], git: [{ what: "setting core.hooksPath", after: ".husky/_" }, { what: "setting core.pager", before: "less", after: "cat" }] } });
       expect(row(record, "setup")).toMatchObject({
-        text: "Changed the repo's git config or hooks · not the agent's work",
-        repoLines: ["Changed git config or hooks: setting core.hooksPath → .husky/_", "Changed git config or hooks: setting core.pager less → cat"],
+        text: "Changed the repo's git config, hooks or object redirects · not the agent's work",
+        repoLines: ["Changed git config, hooks or object redirects: setting core.hooksPath → .husky/_", "Changed git config, hooks or object redirects: setting core.pager less → cat"],
       });
     });
 
