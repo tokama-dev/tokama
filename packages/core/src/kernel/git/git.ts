@@ -637,6 +637,7 @@ async function withinLimits(repo: string, paths: readonly string[], limits: Snap
 
 /** What a wrapper and the views made from it share: the answer to `git --version` and the config probes. */
 interface Shared {
+  version?: Promise<GitResult<string>>;
   attrSource?: Promise<boolean>;
   mergeBase?: Promise<boolean>;
   readonly probes: Map<string, ProbeEntry>;
@@ -653,11 +654,13 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
   const clock = options.clock ?? systemClock;
   const safe = (config: readonly string[]) => config.flatMap((setting) => ["-c", setting]);
 
-  /** Whether this git takes `--attr-source`; `git --version` is read once per wrapper. An unreadable version counts as no. */
-  const supportsAttrSource = () => (shared.attrSource ??= raw(tmpdir(), ["--version"]).then((out) => out.ok && atLeast(out.value, ATTR_SOURCE_GIT_VERSION)));
+  /** The answer to `git --version`, read once per wrapper. An unreadable version counts as older than every minimum. */
+  const versionAtLeast = (min: { major: number; minor: number }) => (shared.version ??= raw(tmpdir(), ["--version"])).then((out) => out.ok && atLeast(out.value, min));
+  /** Whether this git takes `--attr-source`. */
+  const supportsAttrSource = () => (shared.attrSource ??= versionAtLeast(ATTR_SOURCE_GIT_VERSION));
   /** The top-level option that makes a tree diff read attributes from `from`, or nothing on a git that lacks it. */
   const attributesFrom = async (from: string): Promise<string[]> => ((await supportsAttrSource()) ? [`--attr-source=${from}`] : []);
-  const supportsMergeBase = () => (shared.mergeBase ??= raw(tmpdir(), ["--version"]).then((out) => out.ok && atLeast(out.value, MERGE_BASE_GIT_VERSION)));
+  const supportsMergeBase = () => (shared.mergeBase ??= versionAtLeast(MERGE_BASE_GIT_VERSION));
 
   /** Runs git with the safe config plus `extraConfig`; stdout comes back whole, through a temp file. */
   async function raw(repo: string, args: readonly string[], extraConfig: readonly string[] = [], extraEnv: Readonly<Record<string, string>> = {}): Promise<GitResult<string>> {

@@ -90,19 +90,23 @@ export async function mergeItem(
     return refuse("dirty_checkout", `Your checkout has uncommitted changes (${list(changed)}). Commit them or set them aside yourself, then merge again. Tokama never stashes or overwrites them.`);
   }
 
-  const fastForward = await git.isAncestor(repo.path, baseTip.value, item.commit);
-  if (!fastForward.ok) return fail(`Cannot compare ${base} with the item's commit: ${fastForward.error.message}`);
+  // A fast-forward only when the base branch is still at the commit the item started from: the item's commit has that one
+  // parent (its bytes were hashed), so no walk through parent lines is needed, and such a walk reads commits nothing hashed.
   let target = item.commit;
-  if (!fastForward.value) {
-    if (worktree.baseCommit === "") return fail(`The item has no recorded base commit, so Tokama cannot check a merge of a ${base} that moved on. Merge it yourself, or discard it.`);
+  if (baseTip.value !== worktree.baseCommit) {
+    if (worktree.baseCommit === "") return fail(`The item has no recorded base commit, so Tokama cannot check a merge of a ${base} that moved on. Merge it yourself, or open a pull request.`);
+    // A base branch that was reset or rewritten no longer holds the commit the item started from: the merge would not be the one git makes.
+    const holds = await git.isAncestor(repo.path, worktree.baseCommit, baseTip.value);
+    if (!holds.ok) return fail(`Cannot compare ${base} with the commit the item started from: ${holds.error.message}`);
+    if (!holds.value) return fail(`The branch ${base} no longer holds the commit the item started from (${short(worktree.baseCommit)}): it was reset or rewritten. Merge it yourself, or open a pull request.`);
     const checked = await git.mergeTreeChecked(repo.path, worktree.baseCommit, baseTip.value, item.commit);
     if (!checked.ok) return fail(`Cannot merge in the object store: ${checked.error.message}`);
     const result = checked.value;
     switch (result.kind) {
       case "unsupported":
-        return fail(`Your git is older than 2.40, which Tokama needs to check a merge of a ${base} that moved on. Merge it yourself, or discard it.`);
+        return fail(`Your git is older than 2.40, which Tokama needs to check a merge of a ${base} that moved on. Merge it yourself, or open a pull request.`);
       case "other-parent":
-        return fail(`The item's commit ${short(item.commit)} is not made on the commit the item started from (${short(worktree.baseCommit)}), so Tokama does not merge it. Merge it yourself, or discard it.`);
+        return fail(`The item's commit ${short(item.commit)} is not made on the commit the item started from (${short(worktree.baseCommit)}), so Tokama does not merge it. Merge it yourself, or open a pull request.`);
       case "forged":
       case "differs":
         return fail(`${TAMPERED} Nothing was merged.${result.kind === "forged" ? ` Objects: ${list(result.forged.map((object) => `${object.kind} ${short(object.id)} ${object.path}`))}.` : ""}`);

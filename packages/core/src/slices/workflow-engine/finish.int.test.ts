@@ -798,8 +798,55 @@ describe("Merge: objects that do not match their ids", () => {
     const recorded = item.worktrees[0]!;
     const worktree = { branch: recorded.branch, folder: recorded.dir, baseCommit: seed };
     const merged = await mergeItem(git, repo, worktree, { id: item.id, title: item.title, commit: commitOf(item) });
-    expect(merged).toMatchObject({ ok: false, error: { message: expect.stringMatching(/is not made on the commit the item started from.*Merge it yourself, or discard it\.$/) } });
+    expect(merged).toMatchObject({ ok: false, error: { message: expect.stringMatching(/is not made on the commit the item started from.*Merge it yourself, or open a pull request\.$/) } });
     await expectUntouched(item, main);
+  });
+
+  const REWRITTEN = /^The branch main no longer holds the commit the item started from \(\w{7}\): it was reset or rewritten\. Merge it yourself, or open a pull request\.$/;
+
+  it("refuses a base branch that was reset to before the item's base, then got a new commit", SLOW, async () => {
+    writeFileSync(join(repo.path, "keep.txt"), "keep\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "keep");
+    writeFileSync(join(repo.path, "feature.txt"), "feature\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "B, where the item starts");
+    const item = await doneItem({ "greeting.txt": "hello world\n" });
+    await plain(repo.path, "reset", "-q", "--hard", "HEAD~1");
+    writeFileSync(join(repo.path, "other.txt"), "C\n");
+    await plain(repo.path, "add", "-A");
+    await plain(repo.path, "commit", "-q", "-m", "C");
+    const main = await plain(repo.path, "rev-parse", "main");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(REWRITTEN);
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+    expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+    expect(existsSync(wtPath(item))).toBe(true);
+  });
+
+  it("refuses a base branch whose last commit, the item's base, was amended", SLOW, async () => {
+    writeFileSync(join(repo.path, "notes.txt"), "a\nb\nsecret=1\nc\nd\n");
+    await plain(repo.path, "commit", "-q", "-am", "B, where the item starts");
+    const item = await doneItem({ "greeting.txt": "hello world\n" });
+    writeFileSync(join(repo.path, "notes.txt"), "a\nb\nc\nd\n");
+    await plain(repo.path, "commit", "-q", "-a", "--amend", "-m", "B amended");
+    const main = await plain(repo.path, "rev-parse", "main");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed?.detail).toMatch(REWRITTEN);
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+    expect(readFileSync(join(repo.path, "notes.txt"), "utf8")).toBe("a\nb\nc\nd\n");
+  });
+
+  it("does not choose the fast-forward by a walk through parent lines: a forged parent of the base commit changes nothing", SLOW, async () => {
+    const { item, seed, main } = await movedBase();
+    // The seed commit is the parent of the item's base. It is stored with a parent line that names the base branch's tip and a far future date,
+    // so a walk from the item's commit would find the tip among its ancestors.
+    const real = await plain(repo.path, "cat-file", "commit", seed);
+    forge(seed, real.replace(/^(tree [0-9a-f]+)\n/, `$1\nparent ${main}\n`).replace(/ \d+ ([+-]\d{4})/g, " 4102444800 $1"), "commit");
+    const done = await run(item, "merge");
+    expect(done.finish?.failed).toBeUndefined();
+    expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", "main")).split(" ").slice(1)).toEqual([main, commitOf(item)]);
+    expect(readFileSync(join(repo.path, "src", "auth.ts"), "utf8")).toContain("verifySignature(token)");
   });
 
   it("makes the same merge commit as before when both sides changed honestly", SLOW, async () => {
@@ -834,7 +881,7 @@ describe("Merge: objects that do not match their ids", () => {
     it("refuses a merge that is not a fast-forward and says to merge it yourself; nothing moves", SLOW, async () => {
       const { item, main } = await movedBase();
       const done = await run(item, "merge", { git: olderGit() });
-      expect(done.finish?.failed?.detail).toBe("Your git is older than 2.40, which Tokama needs to check a merge of a main that moved on. Merge it yourself, or discard it.");
+      expect(done.finish?.failed?.detail).toBe("Your git is older than 2.40, which Tokama needs to check a merge of a main that moved on. Merge it yourself, or open a pull request.");
       expect(done.finish?.failed?.reason).toBeUndefined();
       await expectUntouched(item, main);
     });
