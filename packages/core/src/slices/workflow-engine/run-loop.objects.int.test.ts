@@ -174,7 +174,7 @@ describe("run loop: objects that do not match their ids", () => {
       ]),
     );
     const id = await start(loop, APPROVED);
-    const text = openDecision(id)!.detail;
+    const text = openDecision(id)!.detail ?? "";
     const lines = text.split("\n");
     expect(text.length).toBeLessThanOrEqual(500);
     expect(lines[0]).toContain("Run git fsck in the repo to list them");
