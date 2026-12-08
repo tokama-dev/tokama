@@ -1905,6 +1905,7 @@ describe("how git is called", () => {
         "commit.gpgsign=false",
         "tag.gpgsign=false",
         "core.commitGraph=false",
+        "advice.graftFileDeprecated=false",
       ]),
     );
   });
