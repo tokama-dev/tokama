@@ -234,6 +234,23 @@ describe("diffTreeChecked: forged objects", () => {
     expect(value(await git.diffTreeChecked(repo, base, tree)).forged).toEqual([{ kind: "blob", id: attributes, path: ".gitattributes", why: "mismatch" }]);
   });
 
+  it("finds a base .gitattributes blob that the base tree names and that is gone, at the root and in a folder (it is not read as 'no attributes')", SLOW, async () => {
+    write("src/.gitattributes", "*.ts -diff\n");
+    await plain(repo, ["add", "-A"]);
+    await plain(repo, ["commit", "-q", "-m", "attributes"]);
+    base = await rev("rev-parse", "HEAD");
+    const root = await rev("rev-parse", `${base}:.gitattributes`);
+    const inSrc = await rev("rev-parse", `${base}:src/.gitattributes`);
+    write("a.txt", "hello world\n");
+    write("src/lib/deep.ts", "export const x = 2;\n");
+    const tree = await stage();
+    expect(value(await git.diffTreeChecked(repo, base, tree)).forged).toEqual([]);
+    rmSync(objectFile(root));
+    rmSync(objectFile(inSrc));
+    const forged = value(await git.diffTreeChecked(repo, base, tree, async () => "never read")).forged;
+    expect(forged).toEqual(expect.arrayContaining([{ kind: "blob", id: root, path: ".gitattributes", why: "missing" }, { kind: "blob", id: inSrc, path: "src/.gitattributes", why: "missing" }]));
+  });
+
   it("finds a forged .gitattributes of a folder on the way to a changed path, and not one of another folder", SLOW, async () => {
     write("src/.gitattributes", "*.ts text\n");
     await plain(repo, ["add", "-A"]);
@@ -476,7 +493,9 @@ describe("diffTreeChecked with a reader", () => {
       }
       for (const name of readdirSync(packs[0])) renameSync(join(packs[0], name), join(packDir, name));
 
-      const tree = value(await git.stageTree(repo, base, [])).tree;
+      const staged = value(await git.stageTree(repo, base, []));
+      if (staged.kind !== "staged") throw new Error("expected a staged tree");
+      const tree = staged.tree;
       const checked = value(await git.diffTreeChecked(repo, base, tree, showAll(repo, base, tree)));
       // Without the view, the trigger Ta_old gives `+# tidy` alone on a plain `diffPatch` and nothing forged (the reviewer's probe).
       // Either the forged copy is found, or the diff shown is computed from the real bytes and has the line that the commit has.

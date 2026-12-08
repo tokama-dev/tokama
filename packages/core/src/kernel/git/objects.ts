@@ -1,9 +1,9 @@
 import { createHash, randomBytes, type Hash } from "node:crypto";
-import { once } from "node:events";
 import { createWriteStream } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createDeflate } from "node:zlib";
+import { pipeline } from "node:stream/promises";
+import { createDeflate, deflateSync } from "node:zlib";
 import type { TreeChange } from "./git.js";
 
 // Git does not check that an object's content hashes to its id when it reads it. An agent that can
@@ -24,8 +24,13 @@ export interface ObjectRequest {
   readonly path: string;
   /** A missing object is fine (a `.gitattributes` the folder does not have). */
   readonly optional?: true;
-  /** The first `KEPT_BYTES` of the content are kept, for the caller to read. The whole content is still hashed. */
-  readonly keep?: true;
+  /** The first `KEPT_BYTES` of the content are kept (`true`), or all of it (`"all"`), for the caller to read. The whole content is still hashed. */
+  readonly keep?: true | "all";
+  /**
+   * A `.gitattributes` asked by the revision of a folder: the position of the request for that folder's tree.
+   * The reply must be the blob that the verified tree bytes name for `.gitattributes`, or nothing when they name none.
+   */
+  readonly attributesIn?: number;
 }
 
 export type ObjectState = "ok" | "mismatch" | "missing";
@@ -150,44 +155,61 @@ export async function readObjects(source: AsyncIterable<Uint8Array>, requests: r
 /** The name asked for after request `at`: git answers `<name> missing`, and nothing the agent wrote before the call can contain it. */
 export const sentinel = (nonce: string, at: number) => `tokama-${nonce}-${at}`;
 
-/** zlib level of the objects in the store: git reads any level; the store lives for one call, so speed counts, not size. */
-const STORE_LEVEL = 1;
+/** zlib level of the objects in the store: git reads any level; the store lives for one call, so speed counts, not size. Level 0 stores the bytes as they are. */
+const STORE_LEVEL = 0;
+/** An object below this size is held in memory while it is hashed and written in one piece; a larger one is streamed to its file. */
+const IN_MEMORY_BYTES = 1024 * 1024;
 
-/** One loose object being written, from the first byte of its content on: `<type> <size>\0` and the content, deflated. */
+/** One large loose object being written, from the first byte of its content on: `<type> <size>\0` and the content, deflated. */
 class LooseWriter {
   private readonly deflate = createDeflate({ level: STORE_LEVEL });
-  private readonly closed: Promise<void>;
+  /** Settles when the file is written, or rejects with the first error of the deflate stream or the file (`pipeline` ends both streams then). */
+  private readonly done: Promise<void>;
 
   constructor(readonly file: string) {
-    const out = createWriteStream(file, { flags: "wx" });
-    this.deflate.pipe(out);
-    this.closed = new Promise<void>((resolve, reject) => {
-      out.once("close", resolve);
-      out.once("error", reject);
-      this.deflate.once("error", reject);
-    });
-    this.closed.catch(() => undefined);
+    this.done = pipeline(this.deflate, createWriteStream(file, { flags: "wx" }));
+    this.done.catch(() => undefined);
   }
 
+  /** Resolves when the part is taken in, which waits for the file to catch up; rejects when the file cannot be written. */
   async write(part: Uint8Array): Promise<void> {
-    if (!this.deflate.write(part)) await once(this.deflate, "drain");
+    const wrote = new Promise<void>((resolve, reject) => this.deflate.write(part, (error) => (error ? reject(error) : resolve())));
+    wrote.catch(() => undefined);
+    await Promise.race([wrote, this.done]);
   }
 
   async end(): Promise<void> {
     this.deflate.end();
-    await this.closed;
+    await this.done;
   }
 }
 
 /** A folder of loose objects that were hashed, named by their ids, which git can use as its object folder. Private to one call. */
 class ObjectStore {
   private readonly stored = new Set<string>();
+  private readonly folders = new Set<string>();
   private count = 0;
 
   constructor(private readonly dir: string) {}
 
   has(id: string): boolean {
     return this.stored.has(id);
+  }
+
+  /** Whether an object of this size is held in memory (see `put`). */
+  inMemory(length: number): boolean {
+    return length < IN_MEMORY_BYTES;
+  }
+
+  /** An object that hashed to `id`, in one piece, under its id. */
+  async put(id: string, type: string, content: Buffer): Promise<void> {
+    const folder = join(this.dir, id.slice(0, 2));
+    if (!this.folders.has(folder)) {
+      await mkdir(folder, { recursive: true });
+      this.folders.add(folder);
+    }
+    await writeFile(join(folder, id.slice(2)), deflateSync(Buffer.concat([Buffer.from(`${type} ${content.length}\0`), content]), { level: STORE_LEVEL }));
+    this.stored.add(id);
   }
 
   async begin(type: string, length: number): Promise<LooseWriter> {
@@ -229,19 +251,24 @@ async function readOne(reader: ByteReader, request: ObjectRequest, store?: Objec
   if (!Number.isSafeInteger(length)) throw new BatchOutputError("an object size is not a number");
   const hash = createHash(id.length === 64 ? "sha256" : "sha1");
   hash.update(`${type} ${length}\0`);
+  const wanted = request.keep === "all" ? Infinity : request.keep === true ? KEPT_BYTES : 0;
   // An id that is in the store already (the same object asked for by two names) is hashed again and not written again.
-  const writer = store === undefined || store.has(id) ? undefined : await store.begin(type, length);
+  const write = store !== undefined && !store.has(id);
+  // A small object is held in memory and written once it hashed; a large one is streamed to a file, which is kept or removed after.
+  const held = write && store.inMemory(length);
+  const writer = write && !held ? await store.begin(type, length) : undefined;
   let content: Buffer;
   try {
-    content = await reader.take(length, hash, request.keep === true ? KEPT_BYTES : 0, writer);
+    content = await reader.take(length, hash, held ? length : wanted, writer);
     await reader.lineFeed();
   } catch (cause) {
     if (writer !== undefined) await writer.end().catch(() => undefined);
     throw cause;
   }
   const same = hash.digest("hex") === id && (request.id === undefined || request.id === id);
+  if (held && same) await store.put(id, type, content);
   if (writer !== undefined) await store!.finish(writer, id, same);
-  return { request, state: same ? "ok" : "mismatch", id, ...(request.keep === true && { content }) };
+  return { request, state: same ? "ok" : "mismatch", id, ...(wanted > 0 && { content: content.subarray(0, wanted) }) };
 }
 
 /** The objects a diff from `base` to `tree` reads, and the stdin that asks for them. */
@@ -284,16 +311,48 @@ export function planObjects(base: string, tree: string, entries: readonly TreeCh
     add(entry.newBlob, entry.newMode, entry.path);
     if (entry.oldMode === TREE_MODE && entry.oldBlob !== null) folders.set(entry.path, entry.oldBlob);
   }
+  // The trees that name a `.gitattributes` are read whole, so that the reply for it can be held to the id they name.
+  const holders = new Set(folders.values());
+  requests.forEach((request, at) => {
+    if (at === 1 || (request.kind === "tree" && request.id !== undefined && holders.has(request.id))) requests[at] = { ...request, keep: "all" };
+  });
   const attributes = new Set<string>();
-  const askAttributes = (name: string, path: string) => {
-    if (attributes.has(name)) return;
+  const askAttributes = (name: string, path: string, treeAt: number) => {
+    if (attributes.has(name) || treeAt === -1) return;
     attributes.add(name);
-    requests.push({ name, kind: "blob", path, optional: true });
+    requests.push({ name, kind: "blob", path, optional: true, attributesIn: treeAt });
   };
-  askAttributes(`${base}:.gitattributes`, ".gitattributes");
-  for (const [folder, id] of folders) askAttributes(`${id}:.gitattributes`, `${folder}/.gitattributes`);
+  askAttributes(`${base}:.gitattributes`, ".gitattributes", 1);
+  for (const [folder, id] of folders) askAttributes(`${id}:.gitattributes`, `${folder}/.gitattributes`, requests.findIndex((request) => request.name === id && request.kind === "tree"));
   const stdin = requests.map((request, at) => `${request.name}\0${sentinel(nonce, at)}\0`).join("");
   return { requests, stdin, nonce };
+}
+
+/** The id the bytes of a tree name for `.gitattributes` (a name is held to its exact text), or undefined when they name none. */
+export function attributesIdIn(tree: Buffer, rawLength: number): string | undefined {
+  let pos = 0;
+  while (pos < tree.length) {
+    const space = tree.indexOf(32, pos);
+    const nul = space === -1 ? -1 : tree.indexOf(0, space);
+    if (nul === -1 || nul + 1 + rawLength > tree.length) return undefined;
+    if (tree.toString("latin1", space + 1, nul) === ".gitattributes") return tree.toString("hex", nul + 1, nul + 1 + rawLength);
+    pos = nul + 1 + rawLength;
+  }
+  return undefined;
+}
+
+/**
+ * A `.gitattributes` reply held to the verified tree of its folder: the tree names the blob git must
+ * have read (or none, and git must have found none). Anything else is reported. Nothing is said when
+ * the tree itself is not verified: it is reported as itself.
+ */
+function attributesHeld(reading: ObjectReading, tree: ObjectReading | undefined): ForgedObject | undefined {
+  if (tree?.state !== "ok" || tree.content === undefined || tree.id === undefined) return undefined;
+  const named = attributesIdIn(tree.content, tree.id.length / 2);
+  const { request } = reading;
+  if (named === undefined) return reading.state === "missing" ? undefined : { kind: "blob", id: reading.id ?? request.name, path: request.path, why: "mismatch" };
+  if (reading.state === "missing") return { kind: "blob", id: named, path: request.path, why: "missing" };
+  return reading.state === "ok" && reading.id === named ? undefined : { kind: "blob", id: named, path: request.path, why: "mismatch" };
 }
 
 /**
@@ -305,6 +364,11 @@ export function forgedObjects(readings: readonly ObjectReading[]): ForgedObject[
   const [commit, baseTree] = readings;
   readings.forEach((reading, at) => {
     const { request } = reading;
+    if (request.attributesIn !== undefined) {
+      const held = attributesHeld(reading, readings[request.attributesIn]);
+      if (held !== undefined) forged.push(held);
+      return;
+    }
     if (at === 1 || (reading.state === "missing" && request.optional === true)) return;
     if (reading.state !== "ok") forged.push({ kind: request.kind, id: reading.id ?? request.id ?? request.name, path: request.path, why: reading.state });
   });

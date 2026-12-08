@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import type { TreeChange } from "./git.js";
-import { BatchOutputError, forgedObjects, planObjects, readObjects, sentinel, type ObjectRequest } from "./objects.js";
+import { BatchOutputError, forgedObjects, planObjects, readObjects, sentinel, type ObjectReading, type ObjectRequest } from "./objects.js";
 
 const idOf = (type: string, content: string | Buffer, algorithm: "sha1" | "sha256" = "sha1") => {
   const body = Buffer.from(content);
@@ -122,6 +126,102 @@ describe("readObjects", () => {
     expect(reading).toMatchObject({ state: "ok" });
     expect(reading?.content).toHaveLength(256);
     expect(reading?.content?.toString().startsWith("tree abc\n")).toBe(true);
+  });
+});
+
+describe("readObjects with a store", () => {
+  const folder = () => mkdtempSync(join(tmpdir(), "tokama-objects-test-"));
+  const stored = (store: string, id: string) => inflateSync(readFileSync(join(store, id.slice(0, 2), id.slice(2))));
+
+  it("writes a small object and a large one under their ids, as git reads them, and not one that does not hash", async () => {
+    const store = folder();
+    try {
+      const small = "small\n";
+      const large = Buffer.alloc(3 * 1024 * 1024, 98);
+      const forged = idOf("blob", "real\n");
+      const parts = [reply(idOf("blob", small), "blob", small), reply(idOf("blob", large), "blob", large), reply(forged, "blob", "forged\n")];
+      const requests = parts.map((_, at) => request(`n${at}`));
+      const readings = await readObjects(chunked(framed(parts), 64 * 1024), requests, NONCE, store);
+      expect(readings.map((r) => r.state)).toEqual(["ok", "ok", "mismatch"]);
+      expect(stored(store, idOf("blob", small)).toString()).toBe("blob 6\0small\n");
+      expect(stored(store, idOf("blob", large)).subarray(0, 12).toString()).toBe("blob 3145728");
+      expect(stored(store, idOf("blob", large))).toHaveLength(3 * 1024 * 1024 + "blob 3145728\0".length);
+      expect(existsSync(join(store, forged.slice(0, 2), forged.slice(2)))).toBe(false);
+      // No temp name is left behind.
+      expect(readdirSync(store).filter((name) => name.startsWith("incoming-"))).toEqual([]);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects, and does not wait, when a large object cannot be written", async () => {
+    // A store that is a file: nothing can be created under it, whatever the user running the test is.
+    const parent = folder();
+    const notAFolder = join(parent, "file");
+    writeFileSync(notAFolder, "x");
+    try {
+      const large = Buffer.alloc(8 * 1024 * 1024, 99);
+      await expect(readObjects(chunked(framed([reply(idOf("blob", large), "blob", large)]), 64 * 1024), [request("a")], NONCE, notAFolder)).rejects.toThrow(/ENOTDIR/);
+      // A small one too.
+      await expect(readObjects(chunked(framed([reply(idOf("blob", "x\n"), "blob", "x\n")]), 64), [request("a")], NONCE, notAFolder)).rejects.toThrow(/ENOTDIR|EEXIST/);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("attributes replies held to the verified tree", () => {
+  const rawId = (id: string) => Buffer.from(id, "hex");
+  const treeOf = (entries: Array<[string, string, string]>) => Buffer.concat(entries.map(([mode, name, id]) => Buffer.concat([Buffer.from(`${mode} ${name}\0`), rawId(id)])));
+  const attrs = "*.txt -diff\n";
+  const attrsId = idOf("blob", attrs);
+  const other = idOf("blob", "*.txt diff\n");
+  const folderTree = treeOf([["100644", ".gitattributes", attrsId], ["100644", "a.txt", idOf("blob", "a\n")]]);
+  const folderId = idOf("tree", folderTree);
+  const baseCommit = "1".repeat(40);
+
+  /** The plan of a change in folder `d`, and the readings git would give for it. */
+  const plan = () => planObjects(baseCommit, "2".repeat(40), [change("d", { status: "M", oldMode: "040000", newMode: "040000", oldBlob: folderId, newBlob: "3".repeat(40) })]);
+  const readingsFor = (attributes: ObjectReading["state"], id: string | undefined, treeState: ObjectReading["state"] = "ok") =>
+    plan().requests.map((request, at): ObjectReading => {
+      if (at === 0) return { request, state: "ok", id: baseCommit, content: Buffer.from(`tree ${"4".repeat(40)}\n`) };
+      if (at === 1) return { request, state: "ok", id: "4".repeat(40), content: treeOf([]) };
+      if (request.id === folderId) return { request, state: treeState, id: folderId, content: folderTree };
+      if (request.attributesIn === undefined) return { request, state: "ok", ...(request.id !== undefined && { id: request.id }) };
+      return request.name.startsWith(baseCommit) ? { request, state: "missing" } : { request, state: attributes, ...(id !== undefined && { id }) };
+    });
+
+  it("asks for the folder tree whole and ties the attributes request to it", () => {
+    const { requests } = plan();
+    const at = requests.findIndex((r) => r.id === folderId);
+    expect(requests[at]).toMatchObject({ keep: "all" });
+    expect(requests.find((r) => r.name === `${folderId}:.gitattributes`)).toMatchObject({ attributesIn: at, optional: true });
+    expect(requests[1]).toMatchObject({ keep: "all" });
+  });
+
+  it("passes when the reply is the blob the tree names, and when neither names one", () => {
+    expect(forgedObjects(readingsFor("ok", attrsId))).toEqual([]);
+    const none = readingsFor("missing", undefined);
+    const treeAt = none.findIndex((r) => r.request.id === folderId);
+    none[treeAt] = { ...none[treeAt]!, content: treeOf([["100644", "a.txt", idOf("blob", "a\n")]]) };
+    expect(forgedObjects(none)).toEqual([]);
+  });
+
+  it("reports a blob the tree names that git did not find, and one that differs", () => {
+    expect(forgedObjects(readingsFor("missing", undefined))).toEqual([{ kind: "blob", id: attrsId, path: "d/.gitattributes", why: "missing" }]);
+    expect(forgedObjects(readingsFor("ok", other))).toEqual([{ kind: "blob", id: attrsId, path: "d/.gitattributes", why: "mismatch" }]);
+  });
+
+  it("reports a reply when the tree names no attributes blob", () => {
+    const none = readingsFor("ok", other);
+    const treeAt = none.findIndex((r) => r.request.id === folderId);
+    none[treeAt] = { ...none[treeAt]!, content: treeOf([["100644", "a.txt", idOf("blob", "a\n")]]) };
+    expect(forgedObjects(none)).toEqual([{ kind: "blob", id: other, path: "d/.gitattributes", why: "mismatch" }]);
+  });
+
+  it("does not report the reply when the tree itself is not verified: the tree is reported", () => {
+    const readings = readingsFor("missing", undefined, "mismatch");
+    expect(forgedObjects(readings).map((f) => f.kind)).toEqual(["tree"]);
   });
 });
 
