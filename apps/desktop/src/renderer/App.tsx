@@ -19,7 +19,7 @@ import { ResizeEdge } from "./layout/ResizeEdge.js";
 import { useWindowWidth } from "./layout/useWindowWidth.js";
 import { useUsage } from "./insights/useUsage.js";
 import { useOpenRows } from "./insights/use-open-rows.js";
-import { ALL_WORK, type CliIssue, cliIssuesOf, healthProblemsOf, inView, needsYouCount, type View } from "./model.js";
+import { ALL_WORK, type CliIssue, cliIssuesOf, healthProblemsOf, inView, NO_REPO_WORD, needsYouCount, type View } from "./model.js";
 import { isMac, NewWork, type NewWorkDraft, type NewWorkHandle, type NewWorkPrefill } from "./newwork/NewWork.js";
 import { RepoDialog, type SetUpNote } from "./repos/RepoDialog.js";
 import { RepoNote } from "./repos/RepoNote.js";
@@ -297,7 +297,8 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   }, [bridge, connected]);
   const problems = useMemo(() => healthProblemsOf(setup?.health, toolsPath), [setup, toolsPath]);
   const editedRepo = setup?.repos.find((repo) => repo.id === editingRepo);
-  const views = useViewState((view) => view.kind === "all" || (view.kind === "workflow" ? setup?.workflows : setup?.repos)?.some((entry) => entry.id === view.id) === true, {
+  // "No repo" exists as a view where the sidebar offers it: some workflow may run with no repo.
+  const views = useViewState((view) => view.kind === "all" || (view.kind === "norepo" ? setup?.workflows.some((workflow) => workflow.start.repoOptional === true) === true : (view.kind === "workflow" ? setup?.workflows : setup?.repos)?.some((entry) => entry.id === view.id) === true), {
     view: initial.lastView,
     filter: initial.lastFilter,
     collapsed: initial.collapsedSections,
@@ -533,6 +534,11 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
         setSettingsAgent(undefined);
         setPage("settings");
       }}
+      onOpenConnections={() => {
+        setSettingsPage("connections");
+        setSettingsAgent(undefined);
+        setPage("settings");
+      }}
       onOpenAgent={openAgent}
       onStarted={(itemId, begun) => {
         // The first item ends the checklist; the "Setup done" line follows it until it ends.
@@ -583,7 +589,7 @@ export function App({ bridge, retryDelayMs = RETRY_DELAY_MS, now: fixedNow, init
   const drawerOpen = itemShown && !full;
   const fit = fitPanels(windowWidth, { sidebarOpen: panelOpen, drawerOpen, sidebar: chosen.sidebar, drawer: chosen.drawer });
   const { view } = views;
-  const backTo = page === "needs-you" ? TEXT.needsYou : view.kind === "all" ? TEXT.allWork : view.kind === "workflow" ? (setup?.workflows.find((entry) => entry.id === view.id)?.name ?? view.id) : view.id;
+  const backTo = page === "needs-you" ? TEXT.needsYou : view.kind === "all" ? TEXT.allWork : view.kind === "workflow" ? (setup?.workflows.find((entry) => entry.id === view.id)?.name ?? view.id) : view.kind === "norepo" ? NO_REPO_WORD : view.id;
   const widths = { "--sidebar-w": `${fit.sidebar}px`, "--drawer-w": `${fit.drawer}px` } as CSSProperties;
   return (
     <div className="shell" style={widths} data-drawer-floating={fit.floating ? "true" : undefined}>

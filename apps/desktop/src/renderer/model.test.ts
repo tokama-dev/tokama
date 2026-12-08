@@ -50,13 +50,17 @@ describe("test data", () => {
 
 describe("views", () => {
   it("keys each view apart", () => {
-    expect([{ kind: "all" }, { kind: "workflow", id: "builtin/quick-change" }, { kind: "repo", id: "quick-fix" }].map((view) => viewKey(view as never))).toEqual(["all", "workflow:builtin/quick-change", "repo:quick-fix"]);
+    expect([{ kind: "all" }, { kind: "norepo" }, { kind: "workflow", id: "builtin/quick-change" }, { kind: "repo", id: "quick-fix" }].map((view) => viewKey(view as never))).toEqual(["all", "norepo", "workflow:builtin/quick-change", "repo:quick-fix"]);
   });
 
   it("scopes items by workflow or by repo", () => {
     expect(titles(items.filter((item) => inView(item, { kind: "workflow", id: "builtin/emergency-investigator" })))).toEqual(["Checkout p95 latency spike", "Orders API returns 500 after deploy"]);
     expect(titles(items.filter((item) => inView(item, { kind: "repo", id: "inventory-service" })))).toEqual(["Stock sync drops <b>items</b>"]);
     expect(items.every((item) => inView(item, { kind: "all" }))).toBe(true);
+    // "No repo" takes the items whose repo list is empty, and only those.
+    expect(inView({ workflowId: "builtin/investigate-incident", repoIds: [] } as never, { kind: "norepo" })).toBe(true);
+    expect(inView({ workflowId: "builtin/investigate-incident", repoIds: ["orders-api"] } as never, { kind: "norepo" })).toBe(false);
+    expect(inView({ workflowId: "builtin/investigate-incident", repoIds: [] } as never, { kind: "repo", id: "orders-api" })).toBe(false);
   });
 });
 

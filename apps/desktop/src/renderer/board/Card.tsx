@@ -7,7 +7,7 @@ import type { AgentSummary, ItemRecord } from "@tokama/core";
 import { PRIVACY } from "../drawer/describe.js";
 import { prLine } from "../drawer/finish-view.js";
 import { openQuestions, questionKey } from "../drawer/answer-view.js";
-import { cardStatus, rowAgent } from "../model.js";
+import { cardStatus, NO_REPO_WORD, rowAgent } from "../model.js";
 import { AnswerButton } from "../ui/AnswerButton.js";
 import { Button } from "../ui/Button.js";
 import { LiveDot } from "../ui/LiveDot.js";
@@ -57,7 +57,7 @@ function CardButton({ item, agents, selected, onSelect, now }: Omit<CardProps, "
     <Button variant="plain" className="card" data-item-id={item.id} data-state={item.state} data-live={status?.live === true} aria-current={selected ? "true" : undefined} onClick={() => onSelect(item.id)}>
       {status?.live === true && <span className="card-edge" aria-hidden="true" />}
       <span className="card-meta">
-        <span className="ellipsis mono">{item.repoIds.length > 0 ? item.repoIds.join(", ") : ""}</span>
+        {item.repoIds.length > 0 ? <span className="ellipsis mono">{item.repoIds.join(", ")}</span> : <span className="ellipsis">{NO_REPO_WORD}</span>}
         <span className="card-privacy">{item.commitByItself === true ? `${PRIVACY[item.privacy]} · commits by itself` : PRIVACY[item.privacy]}</span>
       </span>
       {status?.live === true && (

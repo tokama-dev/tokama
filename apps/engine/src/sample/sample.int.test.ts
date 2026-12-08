@@ -1,7 +1,7 @@
 // Fake engine mode, through the real client and socket: the queries, commands and events the
 // desktop app will use.
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
-import { type CommandInput, type EngineEvent, type ItemRecord, itemStage, manualClock, type ManualClock, MAX_INPUT_REPLY_CHARS } from "@tokama/core";
+import { type CommandInput, type EngineEvent, type ItemRecord, itemStage, manualClock, type ManualClock } from "@tokama/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
 import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
@@ -206,14 +206,21 @@ describe("fake engine mode", () => {
     if (!setup.ok) throw new Error(setup.error.message);
     const summary = setup.data.workflows.find((workflow) => workflow.id === "builtin/investigate-incident");
     expect(summary?.inputs?.map((input) => [input.id, input.type, input.required])).toEqual([
-      ["environment", "choice", false],
+      ["environment", "choice", true],
       ["ticket", "line", false],
-      ["alert", "text", false],
     ]);
+    // It needs no repo and reads one when given, and it uses two connections.
+    expect(summary?.start).toMatchObject({ needs: ["text"], repoOptional: true, readsRepos: true });
+    expect(summary?.connections.map((use) => use.connectionId)).toEqual(["app-insights-prod", "postgres-prod"]);
     expect(setup.data.workflows.find((workflow) => workflow.id === "builtin/quick-change")?.inputs).toBeUndefined();
     const start = (inputs?: Record<string, string>) => client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: ["checkout-web"], text: "Checkout is slow", ...(inputs && { inputs }) });
-    expect((await start({ environment: "prod", ticket: " NW-1042 ", alert: "p95 1.8s" })).ok).toBe(true);
-    expect((await start()).ok).toBe(true);
+    expect((await start({ environment: "prod", ticket: " NW-1042 " })).ok).toBe(true);
+    expect(await start()).toMatchObject({ ok: false, error: { code: "invalid_request", message: 'The input "Environment" is required: give it a value.' } });
+    // With no repo at all, it starts and works in a scratch folder.
+    const bare = await client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: [], text: "Checkout is slow", inputs: { environment: "staging" } });
+    if (!bare.ok) throw new Error(bare.error.message);
+    const item = await client.query({ type: "item", itemId: bare.data.itemId });
+    expect(item).toMatchObject({ ok: true, data: { item: { repoIds: [], workFolder: "scratch" } } });
     expect(await start({ environment: "dev" })).toMatchObject({ ok: false, error: { code: "invalid_request", message: 'The input "Environment" must be one of: prod, staging.' } });
     expect(await start({ other: "x" })).toMatchObject({ ok: false, error: { code: "invalid_request" } });
   });
@@ -221,22 +228,17 @@ describe("fake engine mode", () => {
   it("serves the start inputs of a sample item and of an item started with some, and none for an item without", async () => {
     const { client } = await sampleEngine();
     const first = await client.query({ type: "item_inputs", itemId: ITEM_IDS.findingsReady });
-    expect(first).toMatchObject({ ok: true, data: { inputs: [{ id: "environment", label: "Environment", type: "choice", value: "prod", chars: 4, truncated: false }, { id: "ticket", value: "NW-1042" }, { id: "alert", type: "text", value: expect.stringContaining("502 on POST /payments"), truncated: true }] } });
-    // The alert is a long paste: cut, with its full length.
-    if (!first.ok) throw new Error(first.error.message);
-    expect(first.data.inputs[2]).toMatchObject({ chars: expect.any(Number) });
-    expect(first.data.inputs[2]!.chars!).toBeGreaterThan(MAX_INPUT_REPLY_CHARS);
-    expect(first.data.inputs[2]!.value).toHaveLength(MAX_INPUT_REPLY_CHARS);
-    const started = await client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: ["checkout-web"], text: "Checkout is slow", inputs: { ticket: " NW-2001 " } });
+    expect(first).toMatchObject({ ok: true, data: { inputs: [{ id: "environment", label: "Environment", type: "choice", value: "prod", chars: 4, truncated: false }, { id: "ticket", value: "NW-1042" }] } });
+    expect(first.ok && first.data.inputs).toHaveLength(2);
+    const started = await client.command({ type: "start_item", workflowId: "builtin/investigate-incident", repoIds: ["checkout-web"], text: "Checkout is slow", inputs: { environment: "staging", ticket: " NW-2001 " } });
     if (!started.ok) throw new Error(started.error.message);
     // The inputs left empty are listed without a value.
     expect(await client.query({ type: "item_inputs", itemId: started.data.itemId })).toEqual({
       ok: true,
       data: {
         inputs: [
-          { id: "environment", label: "Environment", type: "choice", truncated: false },
+          { id: "environment", label: "Environment", type: "choice", value: "staging", chars: 7, truncated: false },
           { id: "ticket", label: "Ticket id", type: "line", value: "NW-2001", chars: 7, truncated: false },
-          { id: "alert", label: "Alert", type: "text", truncated: false },
         ],
       },
     });

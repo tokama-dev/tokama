@@ -20,7 +20,8 @@ export function Segmented<T extends string>({ options, value, onChange, labelled
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = options.findIndex((option) => option.value === value);
     const last = options.length - 1;
-    const to = event.key === "ArrowRight" || event.key === "ArrowDown" ? at + 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? at - 1 : event.key === "Home" ? 0 : event.key === "End" ? last : undefined;
+    // With nothing chosen yet, the first arrow goes to the first option.
+    const to = event.key === "ArrowRight" || event.key === "ArrowDown" ? at + 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (at < 0 ? 0 : at - 1) : event.key === "Home" ? 0 : event.key === "End" ? last : undefined;
     if (to === undefined) return;
     event.preventDefault();
     const index = (to + options.length) % options.length;
@@ -32,8 +33,10 @@ export function Segmented<T extends string>({ options, value, onChange, labelled
   };
   return (
     <div className={["segmented", className].filter(Boolean).join(" ")} role="radiogroup" aria-labelledby={labelledBy} aria-label={labelledBy === undefined ? label : undefined} onKeyDown={onKeyDown}>
-      {options.map((option) => {
+      {options.map((option, index) => {
         const chosen = option.value === value;
+        // With nothing chosen yet, the first option is the one Tab reaches.
+        const tabbable = chosen || (index === 0 && !options.some((other) => other.value === value));
         return (
           <Button
             key={option.value}
@@ -43,7 +46,7 @@ export function Segmented<T extends string>({ options, value, onChange, labelled
             aria-checked={chosen}
             aria-label={option.icon === undefined ? undefined : option.label}
             title={option.icon === undefined ? undefined : option.label}
-            tabIndex={chosen ? 0 : -1}
+            tabIndex={tabbable ? 0 : -1}
             onClick={() => onChange(option.value)}
           >
             {chosen ? (

@@ -392,17 +392,19 @@ describe("New work input", () => {
     expect(trigger("Repos").textContent).toBe("Reposinventory-service▾");
   });
 
-  it("shows the workflow's connections as read-only 'uses' badges and its steps on one line", async () => {
+  it("shows the workflow's connections by name with their labels and its steps on one line", async () => {
     const withUses = {
       ...setup,
+      connections: [{ id: "app-insights-prod", name: "App Insights · prod", type: "MCP server", ticked: ["query-logs"] }],
       workflows: setup.workflows.map((t) => (t.id === "builtin/emergency-investigator" ? { ...t, connections: [{ connectionId: "app-insights-prod", access: "query" }] } : t)),
     } as unknown as Setup;
     await mount({ setup: withUses });
     await focusInput();
     await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Emergency investigator"))!);
-    expect($(".np-uses")?.textContent).toBe("usesApp Insights · prod (query)");
-    expect($(".np-uses .pill")?.tagName).toBe("SPAN");
+    expect($(".np-conn")?.textContent).toBe("App Insights · prodread tools only");
+    expect($(".np-conn .pill")?.tagName).toBe("SPAN");
+    expect($(".np-conn-problem")).toBeNull();
     // Step, agent and tool for every step; there is no "(cloud)" word and no "Runs on" field.
     // Each tool shows its official icon before its name.
     expect($$(".np-steps .np-tool img.backend-mark").length).toBe(3);
@@ -413,7 +415,7 @@ describe("New work input", () => {
     expect($$("label").map((label) => label.textContent)).not.toContain("Runs on");
     await click(trigger("Workflow"));
     await click($$('[role="option"]').find((el) => el.textContent?.includes("Quick change"))!);
-    expect($(".np-uses")).toBeNull();
+    expect($(".np-conns")).toBeNull();
   });
 
   describe("an AI tool that cannot run an agent of the workflow", () => {

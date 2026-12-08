@@ -199,6 +199,7 @@ export interface ListQuery {
   readonly since?: string;
   readonly endedAfter?: number;
   readonly repo?: string;
+  readonly noRepo?: true;
   readonly workflow?: string;
   readonly q?: string;
   readonly before?: string;
@@ -232,6 +233,7 @@ export function itemList(all: readonly ItemRecord[], query: ListQuery) {
     .filter((item) => !finished || query.since === undefined || listDay(item) >= query.since)
     .filter((item) => !finished || query.endedAfter === undefined || (item.outcome?.at ?? -1) >= query.endedAfter)
     .filter((item) => query.repo === undefined || (item.repoIds as readonly string[]).includes(query.repo))
+    .filter((item) => query.noRepo !== true || item.repoIds.length === 0)
     .filter((item) => query.workflow === undefined || item.workflowId === query.workflow)
     .filter((item) => text === "" || item.title.toLowerCase().includes(text))
     .sort((a, b) => listTime(b) - listTime(a) || (a.id < b.id ? 1 : -1));
