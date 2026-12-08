@@ -38,7 +38,7 @@ async function holds(file: string, mode: string, id: string): Promise<boolean | 
 /**
  * The files the move from `from` to `to` changed that hold other content in the checkout at `repoPath` than the blob of `to`.
  * Only a file that differs is looked at further, so a clean check is one `diff-tree` and the hashing:
- * - a path that git did not write because it is outside a sparse checkout (skip-worktree) is left out;
+ * - a path that git did not write because it is outside a sparse checkout (skip-worktree, and no file) is left out;
  * - a path whose `filter` attribute names a driver of the user's global or system config is not compared (git writes it through
  *   a program), unless a `.gitattributes` is among the differing files: the attributes in the checkout are then not to be trusted;
  * - the rest are hashed by `git hash-object`, which makes the same conversions in reverse (line ends, `ident`, `working-tree-encoding`).
@@ -62,9 +62,10 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
   }
   const check = async (): Promise<string[]> => {
     if (differ.length === 0) return [];
-    const bits = await git.indexBits(repoPath);
+    // Only a skip-worktree path whose file is absent was left out by git; a file that is there was written, and is compared.
+    const bits = await git.skipWorktreePaths(repoPath);
     const outside = new Set(bits.ok ? bits.value : []);
-    let rest = differ.filter((entry) => !outside.has(entry.path));
+    let rest = differ.filter((entry) => !(entry.gone && outside.has(entry.path)));
     if (rest.length === 0) return [];
     if (!rest.some((entry) => basename(entry.path) === ".gitattributes")) {
       const filtered = await git.filteredPaths(repoPath, rest.map((entry) => entry.path));

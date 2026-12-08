@@ -149,6 +149,20 @@ describe("differingFiles", () => {
     });
   });
 
+  describe("a skip-worktree flag with no sparse checkout", () => {
+    it("names a forged file that git wrote although its index entry is flagged skip-worktree", SLOW, async () => {
+      await plain("update-index", "--skip-worktree", "src/b.txt");
+      writeFileSync(join(repo, "src", "b.txt"), "forged\n");
+      expect(await differ()).toEqual(["src/b.txt"]);
+    });
+
+    it("names a file that is gone when it is only assume-unchanged", SLOW, async () => {
+      await plain("update-index", "--assume-unchanged", "run.sh");
+      unlinkSync(join(repo, "run.sh"));
+      expect(await differ()).toEqual(["run.sh"]);
+    });
+  });
+
   // An agent that can write the shared `.git` may also change which attributes the checkout has, to make the check skip the file it forged.
   describe("attributes that an agent could use to hide a forged file", () => {
     it("names a forged file and a forged .gitattributes that gives both a filter", SLOW, async () => {

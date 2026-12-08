@@ -301,6 +301,8 @@ export interface Git {
    * each once.
    */
   indexBits(repo: string): Promise<GitResult<string[]>>;
+  /** `indexBits` for the skip-worktree flag alone: the paths a sparse checkout leaves out. An assume-unchanged path is not listed. */
+  skipWorktreePaths(repo: string): Promise<GitResult<string[]>>;
   /** `diff --cached --numstat -z --no-renames`. */
   diffCachedNumstat(repo: string): Promise<GitResult<NumstatEntry[]>>;
   /** `diff-tree -r -z --raw --no-abbrev --no-renames <from> <to>`: every path that differs, with blob ids. */
@@ -1031,6 +1033,9 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       // The folder is named on the command line, so a `core.worktree` or sparse-checkout setting in the worktree's own config cannot change what is staged.
       return map(git(repo, ["--work-tree", repo, "-c", "core.sparseCheckout=false", "add", "-A", ...leaveGitlinks(links.value)]), none);
     },
+    skipWorktreePaths: (repo) =>
+      // Sparse checkout off, as in `indexBits`; `S` is skip-worktree, `s` skip-worktree on top of assume-unchanged.
+      map(git(repo, ["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"]), (out) => [...new Set(out.split("\0").flatMap((entry) => (/^[Ss] /.test(entry) ? [entry.slice(2)] : [])))]),
     indexBits: (repo) =>
       // Sparse checkout off, as in `addAll`: with it on, git drops the skip-worktree flag of a path that has a file, in memory, and so would not list the very paths `add` then leaves alone.
       map(git(repo, ["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"]), (out) => {
