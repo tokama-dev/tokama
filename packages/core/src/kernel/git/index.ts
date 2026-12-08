@@ -33,4 +33,5 @@ export {
   type TreeChange,
   type WorktreeEntry,
 } from "./git.js";
+export { GITDIR_PREFIX, gitFileTarget, realGitPath } from "./git-file.js";
 export { IDENTITY_FIX, IDENTITY_UNKNOWN, isIdentityMessage } from "./identity.js";

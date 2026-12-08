@@ -20,8 +20,8 @@ describe("run loop: git spawns per attempt", () => {
       run: (request) => {
         if ("argv" in request.command) {
           const argv = request.command.argv;
-          // The wrapper's own settings (-c pairs) come first; the subcommand is the first word after them.
-          const rest = argv.slice(1).filter((arg, i, all) => arg !== "-c" && all[i - 1] !== "-c" && arg !== "--no-pager");
+          // The subcommand is the first word that is no option and no option value (`-c <setting>`, `--work-tree <dir>`).
+          const rest = argv.slice(1).filter((arg, i, all) => !arg.startsWith("-") && all[i - 1] !== "-c" && all[i - 1] !== "--work-tree");
           spawned.push(rest[0] ?? "");
         }
         return runner.run(request);

@@ -1,8 +1,9 @@
 import { copyFile, lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { systemClock, type Clock } from "../clock/index.js";
 import { hasCode } from "../errno/index.js";
+import { GITDIR_PREFIX, gitFileTarget, realGitPath } from "./git-file.js";
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
 import { DIFF_LIMITS } from "../schemas/diff.js";
@@ -469,45 +470,60 @@ const STDERR_CAP = 4_000;
  * pointer (when `.git` is a file), `<gitDir>/commondir`, `<commonDir>/config` and
  * `<gitDir>/config.worktree`. An absent file is a value of its own. Two fingerprints are equal when
  * the bytes are, never by mtime or size. `undefined` when the layout is not plain (a symlink, a
- * file that is not a regular file, one over the size limit, a pointer that does not parse, no `.git`
- * under `repo`): such a repo is never cached.
+ * file that is not a regular file, one over the size limit, no `.git` under `repo`, a pointer or
+ * `commondir` that git could read as another folder than the text says, see `gitFileTarget`): such a
+ * repo is never cached. The folders are found as git finds them, on disk (`realGitPath`).
  */
 async function configFingerprint(repo: string): Promise<string | undefined> {
   const parts: string[] = [];
-  /** The bytes of a regular file as a lossless string; "absent" for a missing file (no real file has the same text: it starts with "=" and a length). */
-  const read = async (path: string): Promise<string | undefined> => {
+  /** The bytes of a regular file; null for a missing file; undefined for one that is not plain. */
+  const read = async (path: string): Promise<Buffer | null | undefined> => {
     const stat = await lstat(path).catch((cause: unknown) => (hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR") ? null : undefined));
-    if (stat === null) return "absent";
+    if (stat === null) return null;
     if (stat === undefined || !stat.isFile() || stat.size > PROBE_FILE_MAX_BYTES) return undefined;
     const bytes = await readFile(path).catch(() => undefined);
     // A file that grew after the stat is as unfit as one that was big.
-    if (bytes === undefined || bytes.length > PROBE_FILE_MAX_BYTES) return undefined;
-    return `=${bytes.length}:${bytes.toString("latin1")}`;
+    return bytes === undefined || bytes.length > PROBE_FILE_MAX_BYTES ? undefined : bytes;
   };
-  const dotGit = join(repo, ".git");
+  /** A value for the fingerprint: the bytes as a lossless string, or "absent" (no file starts with "=", so the two never match). */
+  const value = (bytes: Buffer | null): string => (bytes === null ? "absent" : `=${bytes.length}:${bytes.toString("latin1")}`);
+  /** The text of a file git reads as UTF-8; undefined when it is not valid UTF-8. */
+  const utf8 = (bytes: Buffer): string | undefined => {
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return undefined;
+    }
+  };
+  const dotGit = `${repo}/.git`;
   const top = await lstat(dotGit).catch(() => undefined);
   if (top === undefined || top.isSymbolicLink()) return undefined;
-  let gitDir = dotGit;
+  let gitDir: string | undefined = dotGit;
   if (top.isFile()) {
     const pointer = await read(dotGit);
-    const target = pointer === undefined ? undefined : /^=\d+:gitdir: ?(.+?)\s*$/s.exec(pointer)?.[1];
-    if (pointer === undefined || target === undefined) return undefined;
-    parts.push(pointer);
-    gitDir = resolve(repo, target);
+    const target = pointer === null || pointer === undefined ? undefined : gitFileTarget(utf8(pointer) ?? "", GITDIR_PREFIX);
+    if (pointer === null || pointer === undefined || target === undefined) return undefined;
+    parts.push(value(pointer));
+    gitDir = await realGitPath(repo, target);
   } else if (top.isDirectory()) {
     parts.push("dir");
   } else {
     return undefined;
   }
-  const commondir = await read(join(gitDir, "commondir"));
+  if (gitDir === undefined) return undefined;
+  const commondir = await read(`${gitDir}/commondir`);
   if (commondir === undefined) return undefined;
-  parts.push(commondir);
-  const commonTarget = /^=\d+:(.+?)\s*$/s.exec(commondir)?.[1];
-  const commonDir = commonTarget === undefined ? gitDir : resolve(gitDir, commonTarget);
-  for (const path of [join(commonDir, "config"), join(gitDir, "config.worktree")]) {
+  parts.push(value(commondir));
+  let commonDir: string | undefined = gitDir;
+  if (commondir !== null) {
+    const target = gitFileTarget(utf8(commondir) ?? "", "");
+    commonDir = target === undefined ? undefined : await realGitPath(gitDir, target);
+  }
+  if (commonDir === undefined) return undefined;
+  for (const path of [`${commonDir}/config`, `${gitDir}/config.worktree`]) {
     const bytes = await read(path);
     if (bytes === undefined) return undefined;
-    parts.push(bytes);
+    parts.push(value(bytes));
   }
   return parts.join("\0");
 }

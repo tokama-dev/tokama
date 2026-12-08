@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync,existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1883,6 +1883,152 @@ describe("the config probe cache", () => {
       value(await probe.git.status(join(repo, "sub")));
       expect(probe.probes()).toBe(i);
     }
+  });
+
+  it("a config that goes back to its first bytes after a probe that saw other bytes is not served from the cache", SLOW, async () => {
+    const config = join(repo, ".git", "config");
+    const withFilter = `${readFileSync(config, "utf8")}[filter "evil"]\n\tclean = ${trap("c7")}\n`;
+    const without = readFileSync(config, "utf8");
+    write(config, withFilter);
+    write(join(repo, ".gitattributes"), "* filter=evil\n");
+    let first = true;
+    // The first probe reads a config without the filter; the fingerprint before it is the one with the filter.
+    const probe = counting({
+      onProbe: () => {
+        if (first) write(config, without);
+        first = false;
+      },
+    });
+    value(await probe.git.status(repo));
+    write(config, withFilter);
+    write(join(repo, "a.txt"), "two\n");
+    await plainMayFail(repo, "add", "-A");
+    expect(ran("c7"), "control run should fire the clean filter").toBe(true);
+    clearMarker("c7");
+    write(join(repo, "a.txt"), "three\n");
+    value(await probe.git.addAll(repo));
+    expect(ran("c7"), "the clean filter must not run").toBe(false);
+  });
+
+  it("a clock that goes back invalidates the stored result", SLOW, async () => {
+    let now = 1_000_000;
+    const probe = counting({ clock: { ...manualClock(), now: () => now } });
+    value(await probe.git.status(repo));
+    now = 500_000;
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(2);
+  });
+
+  it("only 64 repos are kept: the oldest go first", SLOW, async () => {
+    const dirs: string[] = [];
+    for (let i = 0; i < 66; i++) {
+      const dir = join(root, `many-${i}`);
+      mkdirSync(dir);
+      await plain(dir, "init", "-q");
+      dirs.push(dir);
+    }
+    const probe = counting();
+    for (const dir of dirs) value(await probe.git.status(dir));
+    expect(probe.probes()).toBe(66);
+    for (const dir of dirs.slice(0, 3)) value(await probe.git.status(dir));
+    expect(probe.probes()).toBe(69);
+    // The last ones are still kept.
+    value(await probe.git.status(dirs[65]!));
+    expect(probe.probes()).toBe(69);
+  });
+
+  it("an include in config.worktree only also probes every call", SLOW, async () => {
+    const wt = await linked("wt");
+    const admin = join(repo, ".git", "worktrees", "wt");
+    write(join(admin, "extra.config"), "[core]\n\tabbrev = 7\n");
+    await plain(wt, "config", "--worktree", "include.path", "extra.config");
+    const probe = counting();
+    for (let i = 1; i <= 3; i++) {
+      value(await probe.git.status(wt));
+      expect(probe.probes()).toBe(i);
+    }
+  });
+
+  describe("a .git pointer or commondir that git reads as another folder than a text parse does", () => {
+    /**
+     * A linked worktree `wt` whose clean filter is off in the real config. After one call that is
+     * cached if it can be, `layout` points git at a folder the agent made (it returns the config file
+     * git now reads there), the filter is armed in that file, and the next calls must not run it.
+     * A control run of plain git shows the layout does run it.
+     */
+    async function hostile(marker: string, layout: (wt: string, admin: string) => string): Promise<void> {
+      const wt = await linked("wt");
+      const admin = join(repo, ".git", "worktrees", "wt");
+      write(join(wt, ".gitattributes"), "* filter=evil\n");
+      await plain(wt, "add", ".gitattributes");
+      await plain(wt, "commit", "-q", "-m", "attributes");
+      const probe = counting();
+      value(await probe.git.status(wt));
+      const armed = layout(wt, admin);
+      value(await probe.git.status(wt));
+      appendFileSync(armed, `[filter "evil"]\n\tclean = ${trap(marker)}\n`);
+      write(join(wt, "a.txt"), "two\n");
+      await plainMayFail(wt, "add", "-A");
+      expect(ran(marker), "control run should fire the clean filter").toBe(true);
+      clearMarker(marker);
+      write(join(wt, "a.txt"), "three\n");
+      value(await probe.git.addAll(wt));
+      expect(ran(marker), "the clean filter must not run").toBe(false);
+    }
+    /** A copy of the worktree's admin folder at `dir`, with an absolute commondir. */
+    const copyAdmin = (admin: string, dir: string): string => {
+      cpSync(admin, dir, { recursive: true });
+      write(join(dir, "commondir"), `${join(repo, ".git")}\n`);
+      return join(dir, "config.worktree");
+    };
+
+    for (const [name, tail] of [["a space", " "], ["a tab", "\t"]] as const) {
+      it(`a pointer with ${name} at its end`, SLOW, async () => {
+        await hostile("p1", (wt, admin) => {
+          const armed = copyAdmin(admin, join(wt, `gd${tail}`));
+          write(join(wt, ".git"), `gitdir: gd${tail}\n`);
+          return armed;
+        });
+      });
+    }
+
+    it("a pointer with a non-ASCII name", SLOW, async () => {
+      await hostile("p2", (wt, admin) => {
+        const armed = copyAdmin(admin, join(wt, "gdé"));
+        writeFileSync(join(wt, ".git"), Buffer.from("gitdir: gdé\n", "utf8"));
+        return armed;
+      });
+    });
+
+    it("a pointer with .. after a symlink", SLOW, async () => {
+      await hostile("p3", (wt, admin) => {
+        mkdirSync(join(wt, "fake", "deep"), { recursive: true });
+        const armed = copyAdmin(admin, join(wt, "fake", "q"));
+        symlinkSync(admin, join(wt, "q"));
+        symlinkSync(join(wt, "fake", "deep"), join(wt, "s"));
+        write(join(wt, ".git"), "gitdir: s/../q\n");
+        return armed;
+      });
+    });
+
+    it("a commondir of .. .. through a symlinked git dir (the shared config is the one git reads)", SLOW, async () => {
+      await hostile("p4", (wt) => {
+        symlinkSync(join(repo, ".git", "worktrees"), join(wt, "L"));
+        write(join(wt, ".git"), "gitdir: L/wt\n");
+        return join(repo, ".git", "config");
+      });
+    });
+
+    it("a commondir with a space at its end", SLOW, async () => {
+      await hostile("p5", (_wt, admin) => {
+        const fake = join(repo, ".git", "worktrees", ".. ");
+        const copy = join(root, "common-copy");
+        cpSync(join(repo, ".git"), copy, { recursive: true, filter: (src) => !src.startsWith(join(repo, ".git", "worktrees")) });
+        cpSync(copy, fake, { recursive: true });
+        write(join(admin, "commondir"), "../.. \n");
+        return join(fake, "config");
+      });
+    });
   });
 });
 
