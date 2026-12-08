@@ -75,11 +75,19 @@ export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, co
           <span className="muted"> · {view.countNote}</span>
         </p>
       )}
-      {!compact && view.question !== "" && <p className="question-text">{view.question}</p>}
+      {!compact && view.questions.length === 1 && <p className="question-text">{view.questions[0]}</p>}
+      {!compact && view.questions.length > 1 && (
+        <ol className="question-text">
+          {view.questions.map((question, at) => (
+            <li key={at}>{question}</li>
+          ))}
+        </ol>
+      )}
+      {view.moreQuestions !== undefined && <p className="muted">{view.moreQuestions}</p>}
       {children}
       {onAnswer !== undefined && (
         <div className="choices">
-          <AnswerButton count={1} {...(context !== undefined && { context: context.title, pulseKey: context.pulseKey })} onClick={onAnswer} />
+          <AnswerButton count={Math.max(1, view.questions.length)} {...(context !== undefined && { context: context.title, pulseKey: context.pulseKey })} onClick={onAnswer} />
         </div>
       )}
       {view.options.length > 0 && (
@@ -101,7 +109,6 @@ export function QuestionCard({ decision, step, agent, busy, onRead, onChoose, co
               </li>
             ))}
           </ul>
-          {view.moreOptions !== undefined && <p className="muted">{view.moreOptions}</p>}
         </div>
       )}
       {canReply && (

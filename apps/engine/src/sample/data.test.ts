@@ -62,7 +62,7 @@ describe("sample items", () => {
       for (const step of steps) for (const attempt of step.attempts ?? []) if (attempt.said !== undefined) found.push(attempt.said);
       return found;
     });
-    expect(saids.map((said) => said["headline"])).toHaveLength(11);
+    expect(saids.map((said) => said["headline"])).toHaveLength(12);
     // The plan and the plan it replaced, the plan without lines, the write-up and the two Ask answers.
     expect(saids.filter((said) => said["readMinutes"] !== undefined)).toHaveLength(6);
     // Two plans with their choices, reach and risks, and two plans whose agent left them out.

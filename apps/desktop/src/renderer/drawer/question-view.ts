@@ -23,15 +23,17 @@ const TEXT = {
   emptyAttempts: (used: number, max: number | undefined) => `an attempt that changed nothing does not use one up · ${used}${max === undefined ? "" : ` of ${max}`} used`,
   emptyEnd: "End without a change",
   emptyReply: (agent: string) => `Your note to ${agent}`,
-  more: (count: number) => `${count} more suggested ${count === 1 ? "answer was" : "answers were"} left out`,
+  more: (count: number) => `${count} more ${count === 1 ? "question was" : "questions were"} left out`,
 } as const;
 
 export interface QuestionView {
   readonly title: string;
-  readonly question: string;
+  /** The titles of the questions, in order; none for an attempt that changed nothing. */
+  readonly questions: readonly string[];
+  /** The answers a lone pick or multi question suggests: they fill the reply box. None for several questions and for a text question. */
   readonly options: readonly string[];
-  /** The suggestions the agent wrote past the four the card shows, as words; undefined when none. */
-  readonly moreOptions: string | undefined;
+  /** The questions the agent wrote past the ones carried, as words; undefined when none. */
+  readonly moreQuestions: string | undefined;
   /** "Builder has asked 3 times in this step", from the third question on. */
   readonly count: string | undefined;
   readonly countNote: string | undefined;
@@ -52,9 +54,9 @@ export function questionView(decision: Partial<Pick<Decision, "asks" | "kind">>,
   if (decision.kind === "nothing_changed") {
     return {
       title: TEXT.emptyTitle(who),
-      question: "",
+      questions: [],
       options: [],
-      moreOptions: undefined,
+      moreQuestions: undefined,
       count: undefined,
       countNote: undefined,
       then: TEXT.emptyThen(stepName),
@@ -69,9 +71,9 @@ export function questionView(decision: Partial<Pick<Decision, "asks" | "kind">>,
     replyLabel: TEXT.replyAsked(who),
     end: TEXT.endAsked,
     title: TEXT.title(who),
-    question: asks.question,
-    options: asks.options,
-    moreOptions: asks.moreOptions > 0 ? TEXT.more(asks.moreOptions) : undefined,
+    questions: asks.questions.map((question) => question.title),
+    options: asks.questions.length === 1 && asks.questions[0]!.type !== "text" ? asks.questions[0]!.options : [],
+    moreQuestions: asks.moreQuestions > 0 ? TEXT.more(asks.moreQuestions) : undefined,
     count: asks.round >= QUESTION_COUNT_SHOWN_FROM ? TEXT.count(who, asks.round) : undefined,
     countNote: asks.round >= QUESTION_COUNT_SHOWN_FROM ? TEXT.countNote : undefined,
     then: asks.session === "same" ? TEXT.sameSession(stepName) : TEXT.newSession(stepName, who),

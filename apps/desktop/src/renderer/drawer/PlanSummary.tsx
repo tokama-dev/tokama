@@ -106,7 +106,7 @@ export interface PlanPartsProps {
 }
 
 /** "By approving you accept · 2": the risks of the plan in a frame, with "!" and the words, beside Approve. Text only. */
-export function RisksBox({ view, agent }: { readonly view: Pick<PlanView, "risks" | "moreRisks">; readonly agent: string | undefined }) {
+export function RisksBox({ view, agent, inside }: { readonly view: Pick<PlanView, "risks" | "moreRisks">; readonly agent: string | undefined; /** Risks that sit on an option of a question: how many, and the first question's number. */ readonly inside?: { readonly count: number; readonly question: number } | undefined }) {
   const count = view.risks.length + view.moreRisks;
   return (
     <section className="risks-box" aria-label={TEXT.accept}>
@@ -124,6 +124,7 @@ export function RisksBox({ view, agent }: { readonly view: Pick<PlanView, "risks
         </ul>
       )}
       {view.moreRisks > 0 && <p className="plan-more">{TEXT.more(view.moreRisks)}</p>}
+      {inside !== undefined && inside.count > 0 && <p className="plan-more">{`+ ${inside.count} more, shown inside question ${inside.question}`}</p>}
     </section>
   );
 }
@@ -495,7 +496,7 @@ export function PlanCard({ said, plan, previous, agent, decision, busy, context,
   // Every carried choice: one the agent is unsure about is never cut from the card.
   const view = planView(plan, previous, { choices: plan.choices.length, risks: CARD_RISKS });
   // With open questions "Answer N →" is the filled button and Approve keeps the agent's picks, outlined.
-  const questions = onAnswer === undefined ? 0 : unsureCount(plan);
+  const questions = onAnswer === undefined ? 0 : unsureCount(plan) + (said?.asks?.questions.length ?? 0);
   const named = (label: string) => (context === undefined ? undefined : `${label}: ${context}`);
   const root = useRef<HTMLDivElement>(null);
   // Escape in this card undoes the change before the drawer or the full view handles it (see usePlanChanges).

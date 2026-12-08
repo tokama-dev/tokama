@@ -249,7 +249,8 @@ export function attemptsView(item: ItemRecord, setup: Setup | undefined, usage: 
       rows.push({ key: `${key}:answer`, name: "You", why: reply.followUp === true ? "asked · follow-up" : "answered", answer: reply.note });
     }
     if (entry.attempt.result === "asked") {
-      const question = entry.attempt.said?.asks?.question;
+      const asked = entry.attempt.said?.asks;
+      const question = asked === undefined ? undefined : asked.questions.length > 1 ? `${asked.questions[0]!.title} (+ ${asked.questions.length - 1} more)` : asked.questions[0]!.title;
       rows.push({ key, name: entry.name, why, ...(question !== undefined && { asks: { agent, text: question } }), runFailed: { mark: MARKS.asked, text: "asked a question · changed no file · does not count as an attempt" } });
       return;
     }

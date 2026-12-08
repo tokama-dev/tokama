@@ -249,7 +249,7 @@ describe("an item with no repo", () => {
   });
 
   describe("an agent's question", () => {
-    const ASKING = "I cannot tell which service.\nHEADLINE: Need an answer.\nASK: Which service?\nOPTION: orders-api\nOPTION: checkout-web";
+    const ASKING = "I cannot tell which service.\nHEADLINE: Need an answer.\nASK: Which service? | pick | orders-api | checkout-web";
     const FOUND = "Found it.\nHEADLINE: Found it.";
 
     it.each([
@@ -264,7 +264,7 @@ describe("an item with no repo", () => {
       expect(item(id).state).toBe("needs_you");
       const open = openDecisions(item(id));
       expect(open).toHaveLength(1);
-      expect(open[0]).toMatchObject({ kind: "agent_question", stepId: "look", asks: { question: "Which service?", options: ["orders-api", "checkout-web"] } });
+      expect(open[0]).toMatchObject({ kind: "agent_question", stepId: "look", asks: { questions: [{ title: "Which service?", options: ["orders-api", "checkout-web"] }] } });
       expect(open[0]!.choices.map((choice) => choice.id)).toEqual(["reply", "stop"]);
       expect(runtime.calls[0]!.request.prompt).toContain("ASK:");
       // The question uses no attempt: this step allows one.
