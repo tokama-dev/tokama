@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
@@ -312,6 +312,70 @@ describe("pointsHome", () => {
     rmSync(join(path, ".git"), { recursive: true });
     writeFileSync(join(path, ".git"), own);
     expect(await pointsHome(git, orders.path, path)).toBe(true);
+  });
+
+  // Each pointer names a git dir that the agent made, in a way that a text parse and git read
+  // differently. The control: real git, run in the worktree, opens the agent's dir, not the admin dir.
+  const routes: { name: string; pointer: string; fake: string; prepare?: (wt: string) => void }[] = [
+    { name: "a `..` after a symlink", pointer: "gitdir: s/../q\n", fake: "fake/q", prepare: (wt) => {
+      mkdirSync(join(wt, "fake", "deep"), { recursive: true });
+      symlinkSync(join(wt, "fake", "deep"), join(wt, "s"));
+    } },
+    // `q` links to the admin dir, so a parser that trims the name would reach it and return true.
+    { name: "a trailing space", pointer: "gitdir: q \n", fake: "q " },
+    { name: "a trailing tab", pointer: "gitdir: q\t\n", fake: "q\t" },
+    { name: "a non-ASCII target", pointer: "gitdir: gdé\n", fake: "gdé" },
+  ];
+  it.each(routes)("is false for $name, and real git opens the agent's git dir", SLOW, async ({ pointer, fake, prepare }) => {
+    const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+    const path = worktreePath(orders.path, main);
+    const own = readFileSync(join(path, ".git"));
+    const admin = realpathSync(own.toString("utf8").replace(/^gitdir: /, "").trim());
+    prepare?.(path);
+    mkdirSync(join(path, dirname(fake)), { recursive: true });
+    await plain(path, "init", "-q", "--bare", join(path, fake));
+    // "s/../q" reaches the real admin dir when `..` is removed first, and the agent's dir through the link.
+    symlinkSync(admin, join(path, "q"));
+    writeFileSync(join(path, ".git"), pointer);
+    const opened = (await plain(path, "rev-parse", "--absolute-git-dir")).replace(/\n$/, "");
+    expect(opened).toBe(join(path, fake));
+    expect(opened).not.toBe(admin);
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+    writeFileSync(join(path, ".git"), own);
+    expect(await pointsHome(git, orders.path, path)).toBe(true);
+  });
+
+  // APFS refuses a file name that is not UTF-8, so git cannot open such a folder on macOS.
+  it.skipIf(process.platform === "darwin")("is false for a pointer that is not UTF-8, even when a link has the name a lossy decode gives", SLOW, async () => {
+    const main = value(await createWorktree(git, orders, ITEM, { subfolder: "orders-api" }));
+    const path = worktreePath(orders.path, main);
+    const own = readFileSync(join(path, ".git"));
+    const admin = realpathSync(own.toString("utf8").replace(/^gitdir: /, "").trim());
+    // The agent's dir has the raw byte 0xe9 in its name; the link `q<U+FFFD>` (UTF-8) goes to the admin dir.
+    const raw = Buffer.concat([Buffer.from(join(path, "q")), Buffer.from([0xe9])]);
+    mkdirSync(raw);
+    mkdirSync(Buffer.concat([raw, Buffer.from("/objects")]));
+    mkdirSync(Buffer.concat([raw, Buffer.from("/refs")]));
+    writeFileSync(Buffer.concat([raw, Buffer.from("/HEAD")]), "ref: refs/heads/main\n");
+    symlinkSync(admin, join(path, "q�"));
+    writeFileSync(join(path, ".git"), Buffer.concat([Buffer.from("gitdir: q"), Buffer.from([0xe9, 0x0a])]));
+    // The control: git opens the raw-byte dir (its path shows U+FFFD), not the admin dir.
+    const opened = await plain(path, "rev-parse", "--absolute-git-dir");
+    expect(opened).not.toBe(admin);
+    expect(opened.startsWith(join(path, "q"))).toBe(true);
+    expect(await pointsHome(git, orders.path, path)).toBe(false);
+  });
+
+  it.each([["Café", "Café"], ["Café (decomposed)", "Café".normalize("NFD")], ["项目", "项目"], ["a folder with a space", "my projects"]])("is true for a repo below %s, as git opens the admin dir", SLOW, async (_name, folder) => {
+    mkdirSync(join(root, folder));
+    const repoPath = await repoWith(join(folder, "orders-api"), { "a.txt": "one\n" });
+    const repo: WorktreeRepo = { path: repoPath, baseBranch: "main", worktreeFolder: ".tokama/wt" };
+    const main = value(await createWorktree(git, repo, ITEM, { subfolder: "orders-api" }));
+    const path = worktreePath(repo.path, main);
+    expect(readFileSync(join(path, ".git"), "utf8")).toContain(folder);
+    // The control: git, run in the worktree, opens the admin dir of the repo.
+    expect(await plain(path, "rev-parse", "--absolute-git-dir")).toBe(realpathSync(join(repoPath, ".git", "worktrees", "orders-api")));
+    expect(await pointsHome(git, repo.path, path)).toBe(true);
   });
 });
 

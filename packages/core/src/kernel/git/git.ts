@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { systemClock, type Clock } from "../clock/index.js";
 import { hasCode } from "../errno/index.js";
-import { GITDIR_PREFIX, gitFileTarget, realGitPath } from "./git-file.js";
+import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-file.js";
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
 import { DIFF_LIMITS } from "../schemas/diff.js";
@@ -487,21 +487,13 @@ async function configFingerprint(repo: string): Promise<string | undefined> {
   };
   /** A value for the fingerprint: the bytes as a lossless string, or "absent" (no file starts with "=", so the two never match). */
   const value = (bytes: Buffer | null): string => (bytes === null ? "absent" : `=${bytes.length}:${bytes.toString("latin1")}`);
-  /** The text of a file git reads as UTF-8; undefined when it is not valid UTF-8. */
-  const utf8 = (bytes: Buffer): string | undefined => {
-    try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    } catch {
-      return undefined;
-    }
-  };
   const dotGit = `${repo}/.git`;
   const top = await lstat(dotGit).catch(() => undefined);
   if (top === undefined || top.isSymbolicLink()) return undefined;
   let gitDir: string | undefined = dotGit;
   if (top.isFile()) {
     const pointer = await read(dotGit);
-    const target = pointer === null || pointer === undefined ? undefined : gitFileTarget(utf8(pointer) ?? "", GITDIR_PREFIX);
+    const target = pointer === null || pointer === undefined ? undefined : gitFileTarget(decodeUtf8(pointer) ?? "", GITDIR_PREFIX);
     if (pointer === null || pointer === undefined || target === undefined) return undefined;
     parts.push(value(pointer));
     gitDir = await realGitPath(repo, target);
@@ -516,7 +508,7 @@ async function configFingerprint(repo: string): Promise<string | undefined> {
   parts.push(value(commondir));
   let commonDir: string | undefined = gitDir;
   if (commondir !== null) {
-    const target = gitFileTarget(utf8(commondir) ?? "", "");
+    const target = gitFileTarget(decodeUtf8(commondir) ?? "", "");
     commonDir = target === undefined ? undefined : await realGitPath(gitDir, target);
   }
   if (commonDir === undefined) return undefined;

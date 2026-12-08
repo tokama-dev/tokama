@@ -5,8 +5,8 @@
 // can run again after a partial run: a missing entry is done, a missing folder is pruned.
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, realpath } from "node:fs/promises";
-import { dirname, join, posix, resolve, sep } from "node:path";
-import type { Git, GitError, WorktreeEntry } from "../../kernel/git/index.js";
+import { dirname, join, posix, sep } from "node:path";
+import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath, type Git, type GitError, type WorktreeEntry } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
 import { hasCode } from "../../kernel/errno/index.js";
@@ -100,9 +100,11 @@ export async function pointsHome(git: Git, repoPath: string, worktreePath: strin
     if (!dirs.ok) return false;
     const dotGit = join(worktreePath, ".git");
     if (!(await lstat(dotGit)).isFile()) return false;
-    const named = /^gitdir: (.+)\n?$/.exec(await readFile(dotGit, "utf8"))?.[1];
+    // The bytes must be UTF-8 and the name plain, or the folder git opens could differ from this text.
+    const named = gitFileTarget(decodeUtf8(await readFile(dotGit)) ?? "", GITDIR_PREFIX);
     if (named === undefined) return false;
-    const admin = await real(resolve(worktreePath, named));
+    const admin = await realGitPath(worktreePath, named);
+    if (admin === undefined) return false;
     if (dirname(admin) !== join(await real(dirs.value.commonDir), "worktrees")) return false;
     const back = (await readFile(join(admin, "gitdir"), "utf8")).trim();
     return (await real(back)) === join(await real(worktreePath), ".git");
