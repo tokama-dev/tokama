@@ -1,6 +1,7 @@
 // Command-line entry of the engine service: `node dist/main.js [--dir <engine dir>] [--home <dir>] [--sample] [--approver=<key>]`,
 // or `node dist/main.js --stop [--dir <engine dir>] [--home <dir>]` to stop the running engine.
-// `--home` is Tokama's home folder, where items are stored (default `~/.tokama`).
+// `--home` is Tokama's home folder, where items are stored (default `~/.tokama`; with `--sample`, a fresh
+// temp folder the engine owns and removes when it stops, so sample data never lands in a real home).
 // `--approver=<key>` is the desktop app's approval public key (base64url, written with `=` because
 // a key may start with `-`). Only a command the app signed
 // with its private half may merge, push, open a pull request, discard, answer a decision or give a
@@ -10,12 +11,13 @@
 // The engine also stops itself when its executable, entry file, engine dir or home folder is gone
 // (the app was uninstalled or moved), checked every 20 s (TOKAMA_ENGINE_SELF_CHECK_MS, for tests).
 // `--sample` starts the fake engine mode with the sample data set (sample/sample.ts); it stores no
-// items, but repo changes still go to `<home>/repos.yaml`.
+// items, but repo, agent and connection changes still go to files in its home (`--home`, or TOKAMA_SAMPLE_HOME,
+// which a UI test sets to keep one home across restarts; otherwise its own temp folder).
 // SIGINT and SIGTERM abort one root controller, which shuts the engine down gracefully;
 // a second signal ends the process at once (default handling).
 // Exit codes: 0 stopped (also when stopped while starting), 1 failed to start, 2 usage error, 3 an engine is already running.
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { stopEngine } from "@tokama/client";
@@ -71,20 +73,29 @@ async function main(): Promise<number> {
   let sample: boolean;
   let stopping: boolean;
   let approver: string | undefined;
+  /** The temp home this run made for the sample engine; removed when the engine has stopped. */
+  let ownedHome: string | undefined;
   try {
     const { values } = parseArgs({ options: { dir: { type: "string" }, home: { type: "string" }, sample: { type: "boolean" }, stop: { type: "boolean" }, approver: { type: "string" } }, strict: true });
     if (values.approver !== undefined && !isApproverPublicKey(values.approver)) throw new Error("--approver is not an Ed25519 public key in base64url");
     approver = values.approver;
     dir = values.dir ?? defaultEngineDir(process.env, homedir());
-    home = values.home ?? join(homedir(), ".tokama");
     sample = values.sample ?? false;
     stopping = values.stop ?? false;
     if (stopping && sample) throw new Error("--stop does not go with --sample");
+    const sampleHome = sample ? process.env["TOKAMA_SAMPLE_HOME"] : undefined;
+    if (values.home !== undefined) home = values.home;
+    else if (sampleHome !== undefined) home = sampleHome;
+    else if (sample) home = ownedHome = mkdtempSync(join(tmpdir(), "tokama-sample-home-"));
+    else home = join(homedir(), ".tokama");
   } catch (error) {
     log(String(error));
     return 2;
   }
   if (stopping) return stop(dir, home);
+  const removeOwnedHome = () => {
+    if (ownedHome !== undefined) rmSync(ownedHome, { recursive: true, force: true });
+  };
 
   const root = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => root.abort());
@@ -110,10 +121,12 @@ async function main(): Promise<number> {
   const started = await startEngine({ dir, home, signal: root.signal, log, sample, selfCheck, sampleHistory: history, sampleHistoryOnly: historyOnly, ...(approver !== undefined && { approver }), ...(missingCli !== undefined && { sampleMissingCli: missingCli }), ...(sampleTickMs !== undefined && { sampleTickMs }), ...(checksMaxAgeMs !== undefined && { checksMaxAgeMs }), engineVersion: engineVersion(), codeRoots, onDiagnostics: (opened) => (diagnostics = opened), ...(logsRoot !== undefined && { claudeLogs: logsRoot }) });
   if (!started.ok) {
     log(started.error.message);
+    removeOwnedHome();
     if (started.error.code === "stopped") return 0;
     return started.error.code === "already_running" ? 3 : 1;
   }
   await started.value.closed;
+  removeOwnedHome();
   return 0;
 }
 

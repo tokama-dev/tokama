@@ -2,7 +2,7 @@
 // entry (dist/main.js): Node cannot run the TypeScript sources directly, because they import
 // `./x.js`. `pnpm build` runs before `pnpm test` in CI.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type ClientEvent, connect, type EngineClient } from "@tokama/client";
@@ -257,6 +257,41 @@ describe("engine process", () => {
         // Already gone.
       }
     });
+  });
+
+  it("keeps the sample engine's connection writes out of the user's home, in a temp home it removes at exit", { timeout: 40_000 }, async () => {
+    const dir = tempEngineDir(cleanups);
+    killEngineAfter(dir);
+    const signer = createApprover(generateApproverKey());
+    const fakeHome = join(dirname(dir), "fake-home");
+    mkdirSync(fakeHome, { recursive: true });
+    const base = command(dir, "--sample", `--approver=${signer.publicKey}`);
+    // No --home: the engine must not fall back to `<HOME>/.tokama`.
+    const args = base.args.filter((_, index, all) => all[index] !== "--home" && all[index - 1] !== "--home");
+    const clean = Object.fromEntries(Object.entries(base.env).filter(([name]) => name !== "TOKAMA_SAMPLE_HOME"));
+    const start = { command: base.command, args, env: { ...clean, HOME: fakeHome, USERPROFILE: fakeHome } };
+    const connected = await connect({ dir, lockPath: join(dir, "engine.lock"), start, approver: signer, startTimeoutMs: 15_000 });
+    if (!connected.ok) throw new Error(`${connected.error.code}: ${connected.error.message}`);
+    cleanups.push(() => connected.value.close());
+    const pid = Number.parseInt(readFileSync(join(dir, "engine.lock"), "utf8"), 10);
+    const server = { transport: "http", url: "https://mcp.example.com/orders" } as const;
+    const sent = [
+      await connected.value.command({ type: "add_connection", id: "orders-db", name: "Orders DB", server, secretNames: [] }),
+      await connected.value.command({ type: "edit_connection", connectionId: "orders-db", name: "Orders DB 2", server, secretNames: [] }),
+    ];
+    expect(sent).toMatchObject([{ ok: true }, { ok: true }]);
+    // The file is written, but into a temp home the engine owns.
+    const temp = join(dirname(dir), "tmp");
+    const owned = readdirSync(temp).filter((name) => name.startsWith("tokama-sample-home-"));
+    expect(owned).toHaveLength(1);
+    expect(existsSync(join(temp, owned[0]!, "connections.yaml"))).toBe(true);
+    expect(await connected.value.command({ type: "remove_connection", connectionId: "orders-db" })).toMatchObject({ ok: true });
+    expect(existsSync(join(fakeHome, ".tokama"))).toBe(false);
+    expect(readdirSync(fakeHome)).toEqual([]);
+
+    process.kill(pid, "SIGTERM");
+    await waitFor(() => !readdirSync(temp).some((name) => name.startsWith("tokama-sample-home-")), 10_000);
+    expect(readdirSync(fakeHome)).toEqual([]);
   });
 
   it("stops itself, with exit 0 and no files left, when the file it runs from is deleted, and not before", { timeout: 30_000 }, async () => {
