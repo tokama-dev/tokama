@@ -108,7 +108,7 @@ jobs:
         os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest"]' || (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     # The macOS job also packages the app and runs it installed.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 50 || 30 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 70 || 30 }}
     steps:
       - name: Docs-only change, nothing to run
         if: needs.plan.outputs.docs_only == 'true'
