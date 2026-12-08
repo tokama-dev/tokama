@@ -171,7 +171,7 @@ export interface ParsedHeadline {
   readonly notes: NoteAnswer[];
   /** The SINCE line of the block, read only for a step that edits; absent when there is none. */
   readonly since?: string | undefined;
-  /** The first ASK line of the block with the OPTION lines, read for every step but a reviewer's; absent when there is no ASK line. */
+  /** The ASK lines of the block, one question each, read for every step but a reviewer's; absent when there is no ASK line. */
   readonly asks?: Asked | undefined;
 }
 
@@ -324,7 +324,7 @@ const REACH_KINDS: Readonly<Record<string, ReachKind>> = {
  * above it with no empty line between. A reply that goes on in prose after the block has none,
  * and one of these labels anywhere else in the reply is prose. A label counts only for the step
  * that was asked for it: plan labels for `planAsked`, `MUST:` for a reviewer step (`asked`),
- * `EVIDENCE:` and `NEXT:` for the findings step, `ASK:` and `OPTION:` for every step but a reviewer's.
+ * `EVIDENCE:` and `NEXT:` for the findings step, `ASK:` for every step but a reviewer's.
  */
 function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: BlockKind, notesAsked = false): number[] {
   const counts = (line: string): boolean => {
@@ -361,7 +361,7 @@ function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: B
 
 /** The last `HEADLINE:` line among the last 80 non-empty lines. */
 /**
- * The ASK and OPTION lines that end a reply with no `HEADLINE:` line: an agent that cannot go on
+ * The ASK lines that end a reply with no `HEADLINE:` line: an agent that cannot go on
  * says so in a few lines, often without the block around them. Only lines that run to the end of
  * the reply count (empty lines and code fences are stepped over), so a label in prose is not read.
  */

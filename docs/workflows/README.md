@@ -37,7 +37,7 @@ The agent's MCP servers, your own setup and the Shell and Web switches are set p
 
 ## What Tokama adds to a step by itself
 
-- Every agent step ends with a short block: `HEADLINE:` (the most important thing the agent did or found), optional `POINT:` lines and a `READ:` line when the engineer must read the whole reply. A step that cannot go on without an answer may also write `ASK:` and `OPTION:` lines.
+- Every agent step ends with a short block: `HEADLINE:` (the most important thing the agent did or found), optional `POINT:` lines and a `READ:` line when the engineer must read the whole reply. A step that cannot go on without an answer may also write up to six `ASK:` lines, one per question: `ASK: <title> | pick, multi or text | <option> | <option>* | why: <why>`. `pick` is one of the options, `multi` is several, `text` is a written answer; a `*` after an option is the agent's own pick. A line Tokama cannot read becomes a free-text question with the line as its title.
 - A step you approve (`done_when: you approve`) that another step follows also writes the plan lines: `CHOICE:`, `REACH:` and `RISK:`.
 - A reviewer step (`done_when: reviewer approves`) writes a verdict and `MUST:` lines for what blocks approval.
 - A workflow whose `finish` includes `findings` (Ask, Review code, Investigate incident, and any workflow of yours with that finish) gets more:

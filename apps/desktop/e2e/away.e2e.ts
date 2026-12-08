@@ -30,16 +30,17 @@ flow(
   async (session) => {
     const { page, home, screenshot } = session;
     await strip(page).waitFor();
-    expect(words(await strip(page).innerText())).toMatch(/^While you were away .*\d h \d\d m ⏸ 9 need you ✓ 2 finished ✕ 2 failed 6 still running Show Got it$/);
+    expect(words(await strip(page).innerText())).toMatch(/^While you were away .*\d h \d\d m ⏸ 10 need you ✓ 2 finished ✕ 2 failed 6 still running Show Got it$/);
     expect((await away(page)).due).toBe(true);
     await screenshot("away-closed");
     await screenshot("away-closed-strip", strip(page));
 
     await strip(page).getByRole("button", { name: "Show" }).click();
     // The headings are set in capitals by the style sheet, and their count sits in its own span.
-    await expect.poll(() => strip(page).locator(".away-group-heading").allTextContents()).toEqual(["⏸Needs you9", "✓Finished2", "✕Failed2"]);
+    await expect.poll(() => strip(page).locator(".away-group-heading").allTextContents()).toEqual(["⏸Needs you10", "✓Finished2", "✕Failed2"]);
     // The oldest question first, and its button is the one filled button.
     const lines = strip(page).locator(".away-line");
+    // Each group shows at most five lines; the rest of the questions are counted in the heading.
     expect(await lines.count()).toBe(9);
     expect(words(await lines.first().innerText())).toContain("Orders API returns 500 after deploy");
     expect(await strip(page).locator(".btn-primary").count()).toBe(1);
