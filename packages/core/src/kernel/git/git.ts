@@ -8,7 +8,7 @@ import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-fil
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
 import { DIFF_LIMITS } from "../schemas/diff.js";
-import { forgedObjects, planObjects, readObjects, TREE_MODE, type ForgedObject, type ObjectReading } from "./objects.js";
+import { commitParents, forgedObjects, planMerge, planObjects, readObjects, TREE_MODE, type ForgedObject, type ObjectPlan, type ObjectReading } from "./objects.js";
 
 // A repo's config, hooks and attributes may be written by an agent or come from a cloned repo.
 // None of them may make Tokama's own git calls run code. Every call gets these settings:
@@ -81,6 +81,9 @@ export const ATTR_SOURCE_GIT_VERSION = { major: 2, minor: 41 } as const;
  * 2.31).
  */
 export const MIN_GIT_VERSION = { major: 2, minor: 38 } as const;
+
+/** `merge-tree --merge-base=<commit>` needs 2.40; `mergeTreeChecked` names the base of the merge, so an older git cannot make it. */
+export const MERGE_BASE_GIT_VERSION = { major: 2, minor: 40 } as const;
 
 /**
  * GIT_NO_LAZY_FETCH needs 2.44. Older git ignores it, so in a partial clone a local call could
@@ -406,8 +409,18 @@ export interface Git {
   /**
    * `merge-tree --write-tree` of two commits, in the object store only: no checkout, index or
    * working tree is touched. A clean merge gives its tree; a conflicted one the conflicted paths.
+   * With `base` the merge is made on that commit (`--merge-base`, git 2.40 or newer) and the
+   * commits are not looked up first: the caller has them already.
    */
-  mergeTree(repo: string, ours: string, theirs: string): Promise<GitResult<MergeTreeResult>>;
+  mergeTree(repo: string, ours: string, theirs: string, base?: string): Promise<GitResult<MergeTreeResult>>;
+  /**
+   * The merge of the commits `ours` and `theirs` on `base`, made twice: in a private object folder
+   * that holds only objects whose content was hashed to their ids, and in the repo's own object folder
+   * (see `MergeChecked`). Three git processes before the merges (two `diff-tree`, one `cat-file`), then
+   * the two merges. Nothing is repaired and no ref moves; the merge writes its new trees and blobs
+   * into the object folders only.
+   */
+  mergeTreeChecked(repo: string, base: string, ours: string, theirs: string): Promise<GitResult<MergeChecked>>;
   /**
    * `merge --ff-only --no-edit <commit>` in the checkout at `repo`: moves its branch and working
    * tree forward. git refuses, and changes nothing, when local changes or untracked files would be
@@ -492,6 +505,22 @@ export interface Git {
 }
 
 export type MergeTreeResult = { readonly clean: true; readonly tree: string } | { readonly clean: false; readonly conflicts: readonly string[] };
+
+/**
+ * What `Git.mergeTreeChecked` found:
+ * - `unsupported`: git is older than 2.40; nothing was read.
+ * - `forged`: an object the merge reads does not hash to its id, or is gone.
+ * - `other-parent`: `theirs` does not have `base` as its only parent.
+ * - `differs`: the two merges did not give the same answer (a clean tree and another tree, a conflict and a clean merge, or one of them failed).
+ * - `merged` and `conflict`: both merges gave this answer; the conflicted paths are the private merge's.
+ */
+export type MergeChecked =
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "forged"; readonly forged: readonly ForgedObject[] }
+  | { readonly kind: "other-parent" }
+  | { readonly kind: "differs" }
+  | { readonly kind: "merged"; readonly tree: string }
+  | { readonly kind: "conflict"; readonly conflicts: readonly string[] };
 
 export interface GitDirs {
   readonly gitDir: string;
@@ -607,6 +636,7 @@ async function withinLimits(repo: string, paths: readonly string[], limits: Snap
 /** What a wrapper and the views made from it share: the answer to `git --version` and the config probes. */
 interface Shared {
   attrSource?: Promise<boolean>;
+  mergeBase?: Promise<boolean>;
   readonly probes: Map<string, ProbeEntry>;
 }
 
@@ -625,6 +655,7 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
   const supportsAttrSource = () => (shared.attrSource ??= raw(tmpdir(), ["--version"]).then((out) => out.ok && atLeast(out.value, ATTR_SOURCE_GIT_VERSION)));
   /** The top-level option that makes a tree diff read attributes from `from`, or nothing on a git that lacks it. */
   const attributesFrom = async (from: string): Promise<string[]> => ((await supportsAttrSource()) ? [`--attr-source=${from}`] : []);
+  const supportsMergeBase = () => (shared.mergeBase ??= raw(tmpdir(), ["--version"]).then((out) => out.ok && atLeast(out.value, MERGE_BASE_GIT_VERSION)));
 
   /** Runs git with the safe config plus `extraConfig`; stdout comes back whole, through a temp file. */
   async function raw(repo: string, args: readonly string[], extraConfig: readonly string[] = [], extraEnv: Readonly<Record<string, string>> = {}): Promise<GitResult<string>> {
@@ -871,6 +902,43 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     };
   };
 
+  /** Asks git for every object of the plan with one `cat-file --batch` and hashes the replies; with `store`, what hashed to its id is kept there. */
+  const hashObjects = async (repo: string, plan: ObjectPlan, store?: string): Promise<GitResult<ObjectReading[]>> => {
+    const read: { readings?: ObjectReading[]; problem?: string } = {};
+    const batch = ["cat-file", "--batch", "-z"];
+    const asked = await gitCapped(repo, batch, 0, {}, plan.stdin, async (file) => {
+      try {
+        read.readings = await readObjects(createReadStream(file, { highWaterMark: 256 * 1024 }), plan.requests, plan.nonce, store);
+      } catch (cause) {
+        read.problem = cause instanceof Error ? cause.message : String(cause);
+      }
+      return { text: "", cut: false };
+    });
+    if (!asked.ok) return asked;
+    if (read.readings === undefined) return err({ reason: "failed", args: batch, exitCode: 0, message: `cannot read the objects of the change: ${read.problem ?? "no output"}` });
+    return ok(read.readings);
+  };
+
+  const mergeTree: Git["mergeTree"] = async (repo, ours, theirs, base) => {
+    const args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ...(base === undefined ? [] : [`--merge-base=${base}`]), ours, theirs];
+    const refused = refuseOption(args, ours, theirs, ...(base === undefined ? [] : [base]));
+    if (refused !== undefined) return refused;
+    // git exits 1 both on a conflict and on some errors (an unknown rev): both commits are
+    // checked first, and a conflict is told by its output, a tree id and the paths.
+    for (const rev of base === undefined ? [ours, theirs] : []) {
+      const known = await git(repo, ["rev-parse", "--verify", "--end-of-options", `${rev}^{commit}`]);
+      if (!known.ok) return known;
+    }
+    const out = await git(repo, args);
+    if (out.ok) return ok({ clean: true, tree: out.value.split("\0")[0]!.trim() });
+    // A conflict comes on stdout; stderr may hold other notes (a disabled merge driver).
+    const [tree = "", ...paths] = (out.error.stdout ?? "").split("\0");
+    if (out.error.reason === "failed" && out.error.exitCode === 1 && /^[0-9a-f]{40,64}$/.test(tree)) {
+      return ok({ clean: false, conflicts: [...new Set(paths.filter((path) => path !== ""))] });
+    }
+    return out;
+  };
+
   return {
     status: (repo, statusOptions = {}) =>
       map(git(repo, ["status", "--porcelain", "-z", "--untracked-files=all", ...(statusOptions.withSubmodules === true ? [] : [NO_SUBMODULES])]), parseStatus),
@@ -946,22 +1014,12 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       if (!listed.ok) return listed;
       const entries = parseDiffTreeRaw(listed.value);
       const plan = planObjects(from, to, entries);
-      const read: { readings?: ObjectReading[]; problem?: string } = {};
       // With a reader, every object that hashes to its id is also kept in a private folder (mkdtemp makes it 0700), for the reader's diffs to use.
       const store = readView === undefined ? undefined : await mkdtemp(join(tmpdir(), "tokama-objects-"));
       try {
-        const batch = ["cat-file", "--batch", "-z"];
-        const asked = await gitCapped(repo, batch, 0, {}, plan.stdin, async (file) => {
-          try {
-            read.readings = await readObjects(createReadStream(file, { highWaterMark: 256 * 1024 }), plan.requests, plan.nonce, store);
-          } catch (cause) {
-            read.problem = cause instanceof Error ? cause.message : String(cause);
-          }
-          return { text: "", cut: false };
-        });
-        if (!asked.ok) return asked;
-        if (read.readings === undefined) return err({ reason: "failed", args: batch, exitCode: 0, message: `cannot read the objects of the change: ${read.problem ?? "no output"}` });
-        const forged = forgedObjects(read.readings);
+        const readings = await hashObjects(repo, plan, store);
+        if (!readings.ok) return readings;
+        const forged = forgedObjects(readings.value);
         const changes = entries.filter((entry) => entry.oldMode !== TREE_MODE && entry.newMode !== TREE_MODE);
         if (readView === undefined || store === undefined || forged.length > 0) return ok({ changes, forged });
         return ok({ changes, forged, read: await readView(viewOf(repo, from, to, store)) });
@@ -1168,24 +1226,38 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       if (!out.ok && out.error.reason === "failed" && out.error.exitCode === 1) return ok(false);
       return out.ok ? ok(true) : out;
     },
-    async mergeTree(repo, ours, theirs) {
-      const args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs];
-      const refused = refuseOption(args, ours, theirs);
+    mergeTree,
+    async mergeTreeChecked(repo, base, ours, theirs) {
+      if (!(await supportsMergeBase())) return ok({ kind: "unsupported" });
+      // `-t` lists the trees on the way too, as in `diffTreeChecked`; `theirs` and `ours` are commits, which diff-tree peels.
+      const listing = (to: string) => ["diff-tree", "-r", "-t", "-z", "--raw", "--no-abbrev", "--no-renames", WITH_SUBMODULES, base, to, "--"];
+      const refused = refuseOption(listing(ours), base, ours, theirs);
       if (refused !== undefined) return refused;
-      // git exits 1 both on a conflict and on some errors (an unknown rev): both commits are
-      // checked first, and a conflict is told by its output, a tree id and the paths.
-      for (const rev of [ours, theirs]) {
-        const known = await git(repo, ["rev-parse", "--verify", "--end-of-options", `${rev}^{commit}`]);
-        if (!known.ok) return known;
+      const [oursListed, theirsListed] = await Promise.all([git(repo, listing(ours)), git(repo, listing(theirs))]);
+      if (!oursListed.ok) return oursListed;
+      if (!theirsListed.ok) return theirsListed;
+      const plan = planMerge(base, ours, theirs, parseDiffTreeRaw(oursListed.value), parseDiffTreeRaw(theirsListed.value));
+      const store = await mkdtemp(join(tmpdir(), "tokama-objects-"));
+      try {
+        const readings = await hashObjects(repo, plan, store);
+        if (!readings.ok) return readings;
+        const forged = forgedObjects(readings.value);
+        if (forged.length > 0) return ok({ kind: "forged", forged });
+        // The item's commit, as it hashed: one parent, the commit the item started from.
+        const commitOf = (id: string) => readings.value.find((reading) => reading.request.kind === "commit" && reading.request.name === id);
+        const parents = commitParents(commitOf(theirs));
+        if (parents?.length !== 1 || parents[0] !== commitOf(base)?.id) return ok({ kind: "other-parent" });
+        // The same merge in the private folder (it holds what hashed to its ids and nothing else, so a merge that reads another object fails) and in the repo's own.
+        const inner = build(options, { GIT_OBJECT_DIRECTORY: store, GIT_ALTERNATE_OBJECT_DIRECTORIES: "" }, shared);
+        const [verified, real] = await Promise.all([inner.mergeTree(repo, ours, theirs, base), mergeTree(repo, ours, theirs, base)]);
+        if (!verified.ok && !real.ok) return real;
+        if (!verified.ok || !real.ok) return ok({ kind: "differs" });
+        if (verified.value.clean && real.value.clean) return ok(verified.value.tree === real.value.tree ? { kind: "merged", tree: verified.value.tree } : { kind: "differs" });
+        if (!verified.value.clean && !real.value.clean) return ok({ kind: "conflict", conflicts: verified.value.conflicts });
+        return ok({ kind: "differs" });
+      } finally {
+        await rm(store, { recursive: true, force: true });
       }
-      const out = await git(repo, args);
-      if (out.ok) return ok({ clean: true, tree: out.value.split("\0")[0]!.trim() });
-      // A conflict comes on stdout; stderr may hold other notes (a disabled merge driver).
-      const [tree = "", ...paths] = (out.error.stdout ?? "").split("\0");
-      if (out.error.reason === "failed" && out.error.exitCode === 1 && /^[0-9a-f]{40,64}$/.test(tree)) {
-        return ok({ clean: false, conflicts: [...new Set(paths.filter((path) => path !== ""))] });
-      }
-      return out;
     },
     async mergeFastForward(repo, commit) {
       const args = ["merge", "--ff-only", "--no-edit", "--no-verify", "-q", commit];
