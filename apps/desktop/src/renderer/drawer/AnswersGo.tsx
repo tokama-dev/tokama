@@ -11,7 +11,7 @@ type Waiting = Pick<ItemRecord, "id" | "state" | "decision" | "steps">;
 const TEXT = {
   review: "Review answers",
   go: (count: number) => (count === 1 ? "Your 1 answer goes with Approve." : `Your ${count} answers go with Approve.`),
-  doubts: (count: number) => (count === 1 ? "Your 1 answer changes what Builder did. Send it to Builder before you commit." : `Your ${count} answers change what Builder did. Send them to Builder before you commit.`),
+  doubts: (count: number, agent: string) => (count === 1 ? `Your 1 answer changes what ${agent} did. Send it to ${agent} before you commit.` : `Your ${count} answers change what ${agent} did. Send them to ${agent} before you commit.`),
   over: (chars: number) => `Your answers are ${chars} ${chars === 1 ? "character" : "characters"} too long to send.`,
 };
 
@@ -22,13 +22,13 @@ export function useAnswersOver(item: Waiting): number {
   return answersOver(item, answers) + doubtChanges(item, answers);
 }
 
-export function AnswersGo({ item, onReview }: { readonly item: Waiting; readonly onReview?: (() => void) | undefined }) {
+export function AnswersGo({ item, agent = "the agent", onReview }: { readonly item: Waiting; readonly agent?: string | undefined; readonly onReview?: (() => void) | undefined }) {
   const answers = useKeptAnswers(item.decision === undefined ? undefined : questionKey(item));
   const doubts = doubtChanges(item, answers);
   if (doubts > 0) {
     return (
       <p className="needs-you-why" role="status">
-        {TEXT.doubts(doubts)}
+        {TEXT.doubts(doubts, agent)}
         {onReview !== undefined && (
           <>
             {" "}

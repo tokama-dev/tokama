@@ -327,7 +327,7 @@ describe("the question wizard", () => {
       expect(text(".wz-count")).toBe("Your answers · 2");
       await click(button(/^Send to Architect/));
       expect(view.handlers.onReply).toHaveBeenCalledWith(
-        ['My answers to your questions. Go on with them:', '- "Where is the display?": you suggested "Rotterdam". My answer: Rotterdam', '- "Keep the weather for an hour?": no pick was suggested. My answer: you decide'].join("\n"),
+        ['My answers to your questions. Go on with them:', '- "Where is the display?": keep your pick', '- "Keep the weather for an hour?": no pick was suggested. My answer: you decide'].join("\n"),
       );
     });
 
@@ -416,7 +416,9 @@ describe("the question wizard", () => {
       await click($$('[role="radio"]')[1]!);
       await typeIn($(".wz-else-input") as HTMLInputElement, "our proxy");
       await click(button(/^Review answers/));
-      expect($$(".risks-box li").map((el) => el.textContent)).toEqual(["!A free service with no uptime promise."]);
+      // Tokama cannot know that the typed answer removes the risk: it stays, with words that say it was written for the replaced pick.
+      expect($$(".risks-box li").map((el) => el.textContent)).toEqual(["!Each visitor's browser sends its IP address to Open-Meteo.", "!A free service with no uptime promise."]);
+      expect($(".wz-answer .wz-risk")?.textContent).toContain("Written for Architect's pick, which you changed:");
     });
 
     it("a Builder's doubts: with no changed answer the button commits; with one it sends the change to the Builder", async () => {
@@ -425,14 +427,16 @@ describe("the question wizard", () => {
       expect(text(".wz-source")).toBe("Architect asks");
       await click(button(/^Skip/));
       expect(button(/^Commit as it is/)).toBeDefined();
-      expect(text(".risks-box-title")).toContain("no risk listed");
+      // A commit never says "no risk listed": the flags are here and Later brings back the bar with the diff.
+      expect($(".risks-box")).toBeNull();
+      expect(text(".wz-hint")).toBe("Later brings back the bar with the diff and the checks.");
       await click(button(/^Commit as it is/));
       expect(view.handlers.onBuild).toHaveBeenCalledWith(undefined);
       await click(button("Back"));
       await press("1");
       await click(button(/^Review answers/));
       await click(button(/^Send 1 change to Architect/));
-      expect(view.handlers.onSendBack).toHaveBeenCalledWith('My answers to your questions about this change. Change the work to match them:\n- "Use the real sunrise?": you suggested "No". My answer: Yes');
+      expect(view.handlers.onSendBack).toHaveBeenCalledWith('My answers to your questions about this change. Change the work to match them:\n- "Use the real sunrise?": you suggested "No". My answer: "Yes"');
     });
   });
 

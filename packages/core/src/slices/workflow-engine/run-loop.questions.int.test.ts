@@ -463,6 +463,17 @@ describe("run loop: an agent's question", () => {
     expect(runtime.calls[0]?.request).not.toHaveProperty("resume");
   });
 
+  it("a reply with several answers reaches the next prompt whole, not cut at the length of a note", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), edits(FIXED)], { resumes: true });
+    const id = await started(runtime);
+    const answers = Array.from({ length: 6 }, (_, at) => `- "Question ${at + 1}": keep your pick`).join("\n");
+    const long = `My answers to your questions. Go on with them:\n${answers}\n- "Last": you suggested "a". My answer: ${"word ".repeat(150)}END-OF-ANSWERS`;
+    expect(long.length).toBeGreaterThan(600);
+    await reply(id, long);
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).toContain("Note 1 (given at build):\n" + long);
+  });
+
   it("a token in an earlier note is scrubbed from the notes the resumed session gets", SLOW, async () => {
     const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), saysInSession(ASKING, "sess-2"), edits(FIXED)], { resumes: true });
     const id = await started(runtime);

@@ -55,6 +55,9 @@ export const LIMIT_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6f"
 /** The Setup failed item's question: the setup command failed before the checks, so they did not run. */
 export const SETUP_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b70";
 
+/** The change with a Builder's doubt: its "Commit this change?" question. */
+export const DOUBTS_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b81";
+
 /** The plan with the agent's own questions: its question. */
 export const STRUCTURED_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b80";
 
@@ -132,6 +135,8 @@ export const ITEM_IDS = {
   dependencyUpgrade: "item_1a2b3c4d-0015-4a1b-8c1d-000000000015",
   /** A done task that changed binary files only: its risk is not rated. */
   imageSwap: "item_1a2b3c4d-0016-4a1b-8c1d-000000000016",
+  /** A Quick change task whose change waits for approval with a doubt of its Builder on the same card. */
+  builderDoubts: "item_1a2b3c4d-0033-4a1b-8c1d-000000000033",
   /** A Plan and build task whose plan carries the agent's own questions: pick one, yes or no, pick several, free text and a line that could not be read. */
   structuredQuestions: "item_1a2b3c4d-0032-4a1b-8c1d-000000000032",
   /** A Plan and build task whose Plan step waits for approval, and whose agent wrote no choice, reach and risk lines. */
@@ -1188,6 +1193,55 @@ function rawItems(now: number): RawItem[] {
         runs: 1,
         maxAttempts: 3,
         attempts: [{ attempt: 1, result: "passed", checks: ["pnpm test", "pnpm lint"].map((command) => ({ command, passed: true, exitCode: 0 })) }],
+      })),
+    },
+    // A change to approve with a doubt of its Builder: the question rides on "Commit this change?", and the flags of the change stay in view.
+    {
+      ...base,
+      id: ITEM_IDS.builderDoubts,
+      kind: "task",
+      workflowId: workflows.quickChange.id,
+      title: "Rename the cache helper in inventory-service",
+      text: "Rename the cache helper in inventory-service to match the other helpers.",
+      repoIds: ["inventory-service"],
+      privacy: "local_only",
+      state: "needs_you",
+      createdAt: ago(now, 3),
+      cardLine: "Commit this change?",
+      change: quickChangeSummary,
+      decision: {
+        id: DOUBTS_DECISION_ID,
+        askedAt: ago(now, 2),
+        kind: "plan_approval",
+        stepIndex: 0,
+        question: "Commit this change?",
+        why: "Local builder changed 4 files in a worktree of inventory-service and has a question about the change. Nothing is committed until you approve.",
+        hasDiff: true,
+        choices: [
+          { id: "approve", label: "Approve and commit" },
+          { id: "request_changes", label: "Request changes…" },
+          { id: "stop", label: "Stop" },
+        ],
+      },
+      steps: steps(workflows.quickChange, ["needs_you"], { 0: "waits for you" }).map((step) => ({
+        ...step,
+        runs: 1,
+        maxAttempts: 3,
+        attempts: [
+          {
+            attempt: 1,
+            result: "passed",
+            checks: ["pnpm test", "pnpm lint"].map((command) => ({ command, passed: true, exitCode: 0 })),
+            said: {
+              source: "headline",
+              headline: "Renamed the cache helper in 4 files.",
+              points: ["Every caller uses the new name."],
+              morePoints: 0,
+              bodyBytes: 300,
+              asks: { questions: [{ title: "Keep the old name as an alias?", type: "pick", options: ["Yes", "No"], picks: [1], why: "Other services may still import the old name." }], moreQuestions: 0 },
+            },
+          },
+        ],
       })),
     },
     {

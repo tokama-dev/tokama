@@ -1,7 +1,7 @@
 import type { ItemRecord } from "@tokama/core";
 import { describe, expect, it } from "vitest";
 import { splitRisks } from "../../shared/plan-summary.js";
-import { type Answer, answerText, answeredCount, askedAnswers, changedChoices, defaultAnswer, doubtChanges, doubtsNote, firstOpen, isAnswered, isChange, pendingAnswers, replyNote, wizardQuestions } from "./wizard.js";
+import { type Answer, answerText, answeredCount, askedAnswers, changedChoices, defaultAnswer, doubtChanges, doubtsNote, noteWords, firstOpen, isAnswered, isChange, pendingAnswers, replyNote, wizardQuestions } from "./wizard.js";
 
 const ASKS = [
   { title: "Use the real sunrise?", type: "pick", options: ["Yes", "No"], picks: [0] },
@@ -146,7 +146,7 @@ describe("the notes the answers make", () => {
   it("a plan's note holds only what you changed, with the agent's words quoted", () => {
     const answers = given([yesno!.key, { kind: "option", index: 1 }], [multi!.key, { kind: "multi", indexes: [0, 1] }], [text!.key, { kind: "other", text: "Delft" }], [unread!.key, { kind: "skip" }]);
     expect(askedAnswers(questions, answers, false)).toEqual([
-      { title: "Use the real sunrise?", pick: "Yes", answer: "No" },
+      { title: "Use the real sunrise?", pick: "Yes", answer: '"No"' },
       { title: "Where is the display?", pick: "Rotterdam", answer: "Delft" },
     ]);
   });
@@ -159,6 +159,9 @@ describe("the notes the answers make", () => {
     expect(note.changes).toBe(1);
     expect(note.text).toContain('- "Should the page keep the weather, maybe for an hour?": no pick was suggested. My answer: Yes, for an hour');
     expect(pendingAnswers(item, new Map()).changes).toBe(0);
+    // The note goes to the next step's agent, which suggested nothing: the pick is the plan's.
+    const yes = wizardQuestions(item, "Architect").find((q) => q.title === "Use the real sunrise?")!;
+    expect(pendingAnswers(item, new Map<string, Answer>([[yes.key, { kind: "option", index: 1 }]])).text).toContain('- "Use the real sunrise?": the plan suggested "Yes". My answer: "No"');
     // Approve carries no words on a change to review, and none when the plan says no change is needed.
     expect(pendingAnswers(planItem(CHOICES, { hasDiff: true }), new Map([[keys[5]!, { kind: "other", text: "x" }]])).text).toBe("");
   });
@@ -178,8 +181,8 @@ describe("the notes the answers make", () => {
     expect(note.changes).toBe(3);
     expect(note.text.split("\n")).toEqual([
       "My answers to your questions. Go on with them:",
-      '- "Use the real sunrise?": you suggested "Yes". My answer: Yes',
-      '- "What should the sky show?": you suggested "Sun, Clouds". My answer: Sun, Clouds, Snow',
+      '- "Use the real sunrise?": keep your pick',
+      '- "What should the sky show?": you suggested "Sun, Clouds". My answer: "Sun", "Clouds", and: Snow',
       '- "Should the page keep the weather, maybe for an hour?": no pick was suggested. My answer: you decide',
     ]);
   });
@@ -187,7 +190,23 @@ describe("the notes the answers make", () => {
   it("a Builder's doubts send only the answers that differ from its pick", () => {
     expect(doubtsNote([yesno!], given([yesno!.key, { kind: "option", index: 0 }])).changes).toBe(0);
     const note = doubtsNote([yesno!], given([yesno!.key, { kind: "option", index: 1 }]));
-    expect(note.text).toBe('My answers to your questions about this change. Change the work to match them:\n- "Use the real sunrise?": you suggested "Yes". My answer: No');
+    expect(note.text).toBe('My answers to your questions about this change. Change the work to match them:\n- "Use the real sunrise?": you suggested "Yes". My answer: "No"');
+  });
+
+  it("a reply at the caps with every pick kept fits one note: a kept pick is not repeated", () => {
+    const big = (at: number) => ({ title: `${at}${"t".repeat(159)}`, type: "multi" as const, options: Array.from({ length: 6 }, (_, o) => `${o}${"o".repeat(159)}`), picks: [0, 1, 2, 3, 4, 5] });
+    const asked = questionsOf(Array.from({ length: 6 }, (_, at) => big(at)));
+    const note = replyNote(asked, new Map());
+    expect(note.tooLong).toBe(false);
+    expect(note.text.length).toBeLessThanOrEqual(2000);
+    expect(note.text.split("\n").slice(1).every((line) => line.endsWith(": keep your pick"))).toBe(true);
+  });
+
+  it("the options the agent wrote are JSON strings and the typed words stay bare", () => {
+    const answer: Answer = { kind: "multi", indexes: [1, 0], other: "at night only" };
+    expect(noteWords(multi!, answer)).toBe('"Sun", "Clouds", and: at night only');
+    expect(noteWords(multi!, { kind: "other", text: 'say "hi"' })).toBe('say "hi"');
+    expect(noteWords(yesno!, { kind: "option", index: 1 })).toBe('"No"');
   });
 
   it("quotes the agent's title as a JSON string, so an answer line inside it stays the agent's", () => {

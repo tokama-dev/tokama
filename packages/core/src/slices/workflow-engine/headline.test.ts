@@ -182,10 +182,21 @@ describe("ASK_RULE and saidOf: a question", () => {
     expect(SaidSchema.safeParse(huge).success).toBe(true);
   });
 
-  it("no longer reads OPTION lines: they are text of the reply", () => {
+  it("no longer reads OPTION lines, but one under an ASK line does not drop the question", () => {
     expect(extraLabelOf("OPTION: c")).toBeUndefined();
-    // Prose after the block ends the block, as for every other label: the old two-line form is not read.
-    expect(asksOf("ASK: Which? | pick | a | b", "OPTION: c")).toBeUndefined();  });
+    expect(asksOf("ASK: Which? | pick | a | b", "OPTION: c")?.questions).toEqual([{ title: "Which?", type: "pick", options: ["a", "b"], picks: [] }]);
+    expect(asksOf("ASK: Which? | pick | a | b", "why: it matters")?.questions).toHaveLength(1);
+    // Prose is not stepped over: it ends the block as before.
+    expect(asksOf("ASK: Which? | pick | a | b", "Some prose.")).toBeUndefined();
+  });
+
+  it("a type word that is a property of Object is no type: the line is free text, never a crash", () => {
+    for (const word of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      const asks = asksOf(`ASK: t | ${word} | a | b`);
+      expect(asks?.questions).toEqual([expect.objectContaining({ type: "text", options: [], picks: [], unread: true })]);
+      expect(SaidSchema.safeParse(saidOf(parseHeadline(`x\nHEADLINE: h\nASK: t | ${word} | a | b`), { ...none, asked: true })).success).toBe(true);
+    }
+  });
 
   it("reads the lines of a reply that has no HEADLINE line, when they end the reply", () => {
     const reply = "The task is too vague to act on.\n\nASK: Which endpoint do you mean? | pick | /orders | /invoices\n";

@@ -326,6 +326,7 @@ const REACH_KINDS: Readonly<Record<string, ReachKind>> = {
  * that was asked for it: plan labels for `planAsked`, `MUST:` for a reviewer step (`asked`),
  * `EVIDENCE:` and `NEXT:` for the findings step, `ASK:` for every step but a reviewer's.
  */
+const ASK_LEFTOVER = /^\s*(?:[-*]\s*)?(?:option|why)\s*:/i;
 function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: BlockKind, notesAsked = false): number[] {
   const counts = (line: string): boolean => {
     const label = extraLabelOf(line)?.label;
@@ -339,12 +340,17 @@ function extraLineIndices(lines: readonly string[], planAsked: boolean, asked: B
   const found: number[] = [];
   let seen = 0;
   let verdict = false;
+  let underAsk = false;
   for (let index = head + 1; index < lines.length; index++) {
     const line = lines[index]!;
     if (line.trim() === "" || FENCE_LINE.test(line)) continue;
     if (++seen > PLAN_WINDOW) return [];
-    if (counts(line)) found.push(index);
-    else if (asked === "review" && !verdict && VERDICT_LINE.test(line.trim())) verdict = true;
+    if (counts(line)) {
+      found.push(index);
+      underAsk = extraLabelOf(line)?.label === "ASK";
+    } else if (asked === "review" && !verdict && VERDICT_LINE.test(line.trim())) verdict = true;
+    // The old way of writing a question (an `OPTION:` line, a `why:` line of its own) under an ASK line is stepped over, so the question is kept.
+    else if (underAsk && ASK_LEFTOVER.test(line)) continue;
     else if (!isBlockLine(line)) return [];
   }
   const above: number[] = [];
@@ -444,7 +450,8 @@ function riskOf(value: string): { text: string; whole: string; choice?: number }
 
 function reachOf(value: string): PlanReach | undefined {
   const [kind, said, note] = partsOf(value);
-  const known = REACH_KINDS[(kind ?? "").toLowerCase()];
+  const kindWord = (kind ?? "").toLowerCase();
+  const known = Object.hasOwn(REACH_KINDS, kindWord) ? REACH_KINDS[kindWord] : undefined;
   const written = part(said);
   if (known === undefined || written === undefined) return undefined;
   const noted = part(note);
@@ -598,7 +605,9 @@ const unreadQuestion = (value: string): Question | undefined => {
 function questionOf(value: string): Question | undefined {
   if (value === "" || NONE_WORDS.test(value)) return undefined;
   const parts = value.slice(0, MAX_ASK_LINE_READ).replace(/^\s*\|+\s*|\s*\|+\s*$/g, "").split(PIPE_SEPARATOR).map(unescapePipes);
-  const type = QUESTION_TYPES[(parts[1] ?? "").trim().toLowerCase()];
+  const typeWord = (parts[1] ?? "").trim().toLowerCase();
+  // `hasOwn`: a word like "constructor" is no key of the table.
+  const type = Object.hasOwn(QUESTION_TYPES, typeWord) ? QUESTION_TYPES[typeWord] : undefined;
   const title = parts[0]?.trim() ?? "";
   if (type === undefined || title === "") return unreadQuestion(value);
   const rest = parts.slice(2);

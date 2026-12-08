@@ -2,11 +2,12 @@
 // answers up and starts what comes next. It replaces the decision bar and the tabs of the full view while it is
 // open. Keyboard first: 1 to n picks, Enter is Next, Esc is Later (in a field, numbers are text and Esc leaves
 // the field). Everything an agent wrote (the title, the pick, the why, the options) is rendered as React text only.
-import type { PlanSummary } from "@tokama/core";
+import type { ItemRecord, PlanSummary } from "@tokama/core";
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { answersNote, PLAN_NOTE_LIMIT, planNote, splitRisks } from "../../shared/plan-summary.js";
 import { Button } from "../ui/Button.js";
 import { inTextField } from "./DecisionChoices.js";
+import { FlagsLine } from "./FlagsBlock.js";
 import { RisksBox } from "./PlanSummary.js";
 import { type Answer, ANSWER_LIMIT, answerText, askedAnswers, changedChoices, defaultAnswer, doubtsNote, isAnswered, isChange, replyNote, type Wizard, type WizardQuestion } from "./wizard.js";
 
@@ -17,6 +18,9 @@ const TEXT = {
   asks: (agent: string) => `${agent} asks`,
   later: "Later",
   pick: (agent: string) => `${agent}'s pick`,
+  riskReplaced: (agent: string) => `Written for ${agent}'s pick, which you changed:`,
+  flags: "Flags",
+  doubtsHint: "Later brings back the bar with the diff and the checks.",
   why: "Why it matters",
   something: "Something else:",
   somethingName: "Something else",
@@ -66,6 +70,8 @@ export interface QuestionWizardProps {
   /** The plan being decided, for the choices and the risks of the last screen; undefined when the decision has none. */
   readonly plan: PlanSummary | undefined;
   readonly mode: WizardMode;
+  /** The change a Builder's doubts are about: its flags are shown beside "Commit as it is". */
+  readonly change?: ItemRecord["change"] | undefined;
   readonly busy: boolean;
   /** Approve: with the changed answers as a note, or none. */
   readonly onBuild: (note: string | undefined) => void;
@@ -92,7 +98,7 @@ const elseWords = (shown: Answer | undefined): string | undefined => (shown?.kin
 /** Whether the option at `place` is on in the answer. */
 const isOn = (shown: Answer | undefined, place: number): boolean => (shown?.kind === "option" ? shown.index === place : shown?.kind === "multi" && shown.indexes.includes(place));
 
-export function QuestionWizard({ wizard, questions, agent, then, plan, mode, busy, onBuild, onSendBack, onReply }: QuestionWizardProps) {
+export function QuestionWizard({ wizard, questions, agent, then, plan, mode, change, busy, onBuild, onSendBack, onReply }: QuestionWizardProps) {
   const root = useRef<HTMLElement>(null);
   const total = questions.length;
   const at = Math.min(wizard.at, total);
@@ -223,6 +229,7 @@ export function QuestionWizard({ wizard, questions, agent, then, plan, mode, bus
           then={then}
           plan={plan}
           mode={mode}
+          change={change}
           busy={busy}
           buildNote={buildNote}
           sendBackNote={sendBackNote}
@@ -399,6 +406,7 @@ interface ReviewScreenProps {
   readonly plan: PlanSummary | undefined;
   readonly busy: boolean;
   readonly mode: WizardMode;
+  readonly change?: ItemRecord["change"] | undefined;
   readonly buildNote: ReturnType<typeof answersNote>;
   readonly sendBackNote: ReturnType<typeof planNote> | undefined;
   readonly onBuild: () => void;
@@ -406,7 +414,7 @@ interface ReviewScreenProps {
   readonly onBack: () => void;
 }
 
-function ReviewScreen({ wizard, questions, agent, then, plan, mode, busy, buildNote, sendBackNote, onBuild, onSendBack, onBack }: ReviewScreenProps) {
+function ReviewScreen({ wizard, questions, agent, then, plan, mode, change, busy, buildNote, sendBackNote, onBuild, onSendBack, onBack }: ReviewScreenProps) {
   const changed = questions.filter((q) => isChange(q, wizard.answers.get(q.key))).length;
   const asking = mode === "reply";
   const planning = mode === "plan";
@@ -414,8 +422,8 @@ function ReviewScreen({ wizard, questions, agent, then, plan, mode, busy, buildN
   const unanswered = questions.some((q) => !isAnswered(q, shown(q)));
   const label = asking ? `Send to ${agent}` : mode === "doubts" ? (buildNote.changes === 0 ? TEXT.commit : TEXT.sendChanges(buildNote.changes, agent)) : then?.step === "Build" ? "Build with these" : "Go on with these";
   const over = buildNote.tooLong ? buildNote.text.length - PLAN_NOTE_LIMIT : 0;
-  // What you accept: the plan's own risks and those on a pick you kept. A risk on a pick you changed is gone with it.
-  const risks = plan === undefined ? [] : [...questions.flatMap((q) => (q.risk !== undefined && !isChange(q, shown(q)) ? [q.risk] : [])), ...splitRisks(plan).loose];
+  // What you accept: the plan's own risks and every risk written for a pick. Tokama cannot know that a typed answer removes a risk, so none is dropped.
+  const risks = plan === undefined ? [] : [...questions.flatMap((q) => (q.risk !== undefined ? [q.risk] : [])), ...splitRisks(plan).loose];
   return (
     <>
       <header className="wz-head">
@@ -439,12 +447,12 @@ function ReviewScreen({ wizard, questions, agent, then, plan, mode, busy, buildN
                   <strong>{text ?? (given?.kind === "skip" ? TEXT.skipped(agent) : TEXT.noAnswer)}</strong>{" "}
                   {q.pick !== undefined && text !== undefined && <span className="wz-tag">{isChange(q, given) ? TEXT.changedTag : TEXT.pick(agent)}</span>}
                 </p>
-                {q.risk !== undefined && !isChange(q, given) && (
+                {q.risk !== undefined && (
                   <p className="wz-risk">
                     <span className="plan-bang" aria-hidden="true">
                       !
                     </span>
-                    <span>{q.risk}</span>
+                    <span>{isChange(q, given) ? `${TEXT.riskReplaced(agent)} ${q.risk}` : q.risk}</span>
                   </p>
                 )}
               </div>
@@ -455,7 +463,15 @@ function ReviewScreen({ wizard, questions, agent, then, plan, mode, busy, buildN
           );
         })}
       </ol>
-      {(plan !== undefined || mode === "doubts") && <RisksBox view={{ risks, moreRisks: plan?.moreRisks ?? 0 }} agent={agent} />}
+      {mode === "doubts" ? (
+        // A commit: no box that says "no risk listed". The flags of the change are here, and Later brings back the bar with the diff and the checks.
+        <>
+          <FlagsLine change={change} label={TEXT.flags} />
+          <p className="wz-hint">{TEXT.doubtsHint}</p>
+        </>
+      ) : (
+        plan !== undefined && <RisksBox view={{ risks, moreRisks: plan.moreRisks }} agent={agent} />
+      )}
       {over > 0 && (
         <p className="plan-over" role="status">
           <span aria-hidden="true">! </span>

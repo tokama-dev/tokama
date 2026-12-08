@@ -158,7 +158,7 @@ export function answersNote(choices: readonly PlanChoice[], edits: ReadonlyMap<n
     // Each is cut to ANSWER_QUOTE_LIMIT first, so a few answers with long agent text still fit one note.
     return words === "" ? [] : [`- ${JSON.stringify(cut(oneLine(labelOf(choice)), ANSWER_QUOTE_LIMIT))}: the plan picked ${JSON.stringify(cut(oneLine(choice.picked), ANSWER_QUOTE_LIMIT))}. My answer: ${words}`];
   });
-  lines.push(...asked.map(questionLine));
+  lines.push(...asked.map((one) => questionLine(one, "the plan")));
   if (lines.length === 0) return { text: "", changes: 0, tooLong: false };
   const text = ["My answers to the questions the plan left open. Build the plan with these answers:", ...lines].join("\n");
   return { text, changes: lines.length, tooLong: text.length > PLAN_NOTE_LIMIT };
@@ -169,12 +169,18 @@ export interface QuestionAnswer {
   readonly title: string;
   /** What the agent suggested; undefined when it suggested nothing. */
   readonly pick?: string | undefined;
+  /** The answer as a note says it: the agent's options as JSON strings, the engineer's own words bare. */
   readonly answer: string;
+  /** The engineer kept the agent's pick: the line says "keep your pick" and does not repeat it. */
+  readonly keep?: true | undefined;
 }
 
-/** One line of an answers note, the agent's words quoted as JSON strings as in `answersNote`. */
-const questionLine = (asked: QuestionAnswer): string =>
-  `- ${JSON.stringify(cut(oneLine(asked.title), ANSWER_QUOTE_LIMIT))}: ${asked.pick === undefined ? "no pick was suggested" : `you suggested ${JSON.stringify(cut(oneLine(asked.pick), ANSWER_QUOTE_LIMIT))}`}. My answer: ${oneLine(asked.answer)}`;
+/** One line of an answers note, the agent's words quoted as JSON strings as in `answersNote`. `who` is what suggested the pick. */
+const questionLine = (asked: QuestionAnswer, who: string): string => {
+  const title = JSON.stringify(cut(oneLine(asked.title), ANSWER_QUOTE_LIMIT));
+  if (asked.keep === true) return `- ${title}: keep your pick`;
+  return `- ${title}: ${asked.pick === undefined ? "no pick was suggested" : `${who} suggested ${JSON.stringify(cut(oneLine(asked.pick), ANSWER_QUOTE_LIMIT))}`}. My answer: ${oneLine(asked.answer)}`;
+};
 
 /**
  * The note that carries answers to an agent's questions on their own: every answer given is a line, `head` says what to do with
@@ -183,7 +189,7 @@ const questionLine = (asked: QuestionAnswer): string =>
  */
 export function questionsNote(answers: readonly QuestionAnswer[], head: string): PlanNote {
   if (answers.length === 0) return { text: "", changes: 0, tooLong: false };
-  const text = [head, ...answers.map(questionLine)].join("\n");
+  const text = [head, ...answers.map((one) => questionLine(one, "you"))].join("\n");
   return { text, changes: answers.length, tooLong: text.length > PLAN_NOTE_LIMIT };
 }
 

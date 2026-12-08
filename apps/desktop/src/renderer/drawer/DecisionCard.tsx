@@ -167,7 +167,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
             >
               {planNotes !== undefined && <NotesBlock notes={planNotes} />}
             </PlanCard>
-            <AnswersGo item={item} onReview={onReview} />
+            <AnswersGo item={item} agent={agent} onReview={onReview} />
             </>
           ) : (
             <>
@@ -229,7 +229,7 @@ export function NeedsYou({ item, setup, decision, busy, output, full, changedFil
                   onChoose={(choice, note) => onChoose(decision, choice, note)}
                 />
               )}
-              {!changes?.changing && <AnswersGo item={item} onReview={onReview} />}
+              {!changes?.changing && <AnswersGo item={item} agent={agent} onReview={onReview} />}
             </>
           )}
         </>

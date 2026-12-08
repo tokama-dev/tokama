@@ -104,6 +104,21 @@ export function answerText(question: WizardQuestion, answer: Answer | undefined)
   return text === undefined || text === "" ? undefined : text;
 }
 
+const quoted = (text: string): string => JSON.stringify(text.replace(/\s+/g, " ").trim());
+
+/**
+ * An answer as a note says it: every option the agent wrote is a JSON string, whole, and words the engineer typed stay bare
+ * (`"Clouds", "Rain", and: at night only`), so an agent can tell its own words from the engineer's.
+ */
+export function noteWords(question: WizardQuestion, answer: Answer | undefined): string | undefined {
+  if (answerText(question, answer) === undefined || answer === undefined || answer.kind === "skip") return undefined;
+  if (answer.kind === "option") return quoted(question.options[answer.index]!);
+  if (answer.kind === "other") return answer.text.trim();
+  const chosen = [...answer.indexes].sort((a, b) => a - b).flatMap((index) => (question.options[index] === undefined ? [] : [quoted(question.options[index]!)]));
+  const typed = answer.other?.trim() ?? "";
+  return typed === "" ? chosen.join(", ") : chosen.length === 0 ? typed : `${chosen.join(", ")}, and: ${typed}`;
+}
+
 /** Whether the question has an answer: given words, a kept pick, or a skip that leaves it to the agent. */
 export const isAnswered = (question: WizardQuestion, answer: Answer | undefined): boolean => answer?.kind === "skip" || answerText(question, answer) !== undefined;
 
@@ -122,8 +137,12 @@ export function askedAnswers(questions: readonly WizardQuestion[], answers: Read
   return questions.flatMap((question) => {
     if (question.source !== "asks") return [];
     const given = answers.get(question.key) ?? (all ? defaultAnswer(question) : undefined);
-    const words = answerText(question, given);
-    if (words !== undefined) return all || isChange(question, given) ? [{ title: question.title, pick: question.pick, answer: words }] : [];
+    const words = noteWords(question, given);
+    if (words !== undefined) {
+      if (isChange(question, given)) return [{ title: question.title, pick: question.pick, answer: words }];
+      // A kept pick is not repeated: "keep your pick" says it.
+      return all ? [{ title: question.title, pick: question.pick, answer: words, keep: true as const }] : [];
+    }
     return all && given?.kind === "skip" ? [{ title: question.title, pick: question.pick, answer: "you decide" }] : [];
   });
 }
@@ -133,7 +152,7 @@ export function changedChoices(questions: readonly WizardQuestion[], answers: Re
   const changed = new Map<number, string>();
   for (const question of questions) {
     const answer = answers.get(question.key);
-    if (question.choiceId !== undefined && isChange(question, answer)) changed.set(question.choiceId, answerText(question, answer)!);
+    if (question.choiceId !== undefined && isChange(question, answer)) changed.set(question.choiceId, noteWords(question, answer)!);
   }
   return changed;
 }

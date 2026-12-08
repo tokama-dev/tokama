@@ -91,9 +91,83 @@ flow("each answer type: the risk on its option, yes or no as two buttons, severa
   expect(note?.source).toBe("answer");
   expect(note?.text.split("\n")).toEqual([
     "My answers to the questions the plan left open. Build the plan with these answers:",
-    '- "Use the real sunrise and sunset?": you suggested "No". My answer: Yes',
-    '- "What should the sky show?": you suggested "Sun or moon, Clouds, Rain". My answer: Clouds, Rain, Snow',
+    '- "Use the real sunrise and sunset?": the plan suggested "No". My answer: "Yes"',
+    '- "What should the sky show?": the plan suggested "Sun or moon, Clouds, Rain". My answer: "Clouds", "Rain", "Snow"',
   ]);
+});
+
+const DOUBTS = "Rename the cache helper in inventory-service";
+const DOUBTS_ID = "item_1a2b3c4d-0033-4a1b-8c1d-000000000033";
+
+const doubtsItem = (page: Page) =>
+  page.evaluate(async (itemId) => {
+    const bridge = (globalThis as unknown as { tokama: { query(q: unknown): Promise<{ data: { item: unknown } }> } }).tokama;
+    return (await bridge.query({ type: "item", itemId })).data.item as { state: string; notes?: unknown[]; steps: { changesNote?: string }[] };
+  }, DOUBTS_ID);
+
+/** Opens the full view of the change with the Builder's doubt from its card on the Needs you page. */
+async function openDoubts(page: Page) {
+  await page.getByRole("navigation", { name: "App" }).getByRole("button", { name: /^Needs you/ }).click();
+  const row = page.locator(".nr-row", { hasText: DOUBTS });
+  await row.waitFor();
+  expect(squash(await row.locator(".answer-btn").innerText())).toBe("Answer 1 →");
+  expect((await row.locator(".btn-primary:not(.answer-btn)").count())).toBe(0);
+  await row.locator(".nr-title").click();
+  const full = page.locator(".expanded");
+  await full.getByRole("heading", { name: DOUBTS, level: 1 }).waitFor();
+  await page.mouse.move(0, 0);
+  await noTooltip(page);
+  return full;
+}
+
+flow("a Builder's doubt on a commit: the bar keeps the flags and the diff, a changed answer holds Approve, and Send 1 change goes to the Builder as Request changes", async ({ page, resize, screenshot }) => {
+  await resize(1440, 1000);
+  const full = await openDoubts(page);
+  // The wizard does not open by itself, and the flags of the change are in view; "Answer 1" is on the bar.
+  expect(await full.locator(".wizard").count()).toBe(0);
+  expect(await full.locator(".ex-decision .finish-flags").count()).toBe(1);
+  expect(squash(await full.locator(".ex-decision .answer-btn").innerText())).toBe("Answer 1 →");
+  await screenshot("doubts-bar");
+
+  // Yes differs from the Builder's pick; Later keeps the answer, and Approve waits with the reason in a line.
+  await full.locator(".ex-decision .answer-btn").click();
+  const wizard = full.locator(".wizard");
+  await wizard.waitFor();
+  expect(await wizard.locator(".wz-title").innerText()).toBe("Keep the old name as an alias?");
+  await page.keyboard.press("1");
+  await page.keyboard.press("Enter");
+  // The last screen has no "no risk listed" box: the flags are there, and Later brings the bar back.
+  expect(await wizard.locator(".risks-box").count()).toBe(0);
+  expect(await wizard.locator(".finish-flags").count()).toBe(1);
+  expect(await wizard.getByRole("button", { name: "Send 1 change to Local builder" }).count()).toBe(1);
+  await screenshot("doubts-last-screen");
+  await wizard.getByRole("button", { name: "Later" }).click();
+  await wizard.waitFor({ state: "detached" });
+  const bar = full.locator(".ex-decision");
+  expect(await bar.getByRole("button", { name: /^Approve and commit/ }).isDisabled()).toBe(true);
+  expect(squash(await bar.locator('.needs-you-why[role="status"]').innerText())).toContain("Your 1 answer changes what Local builder did. Send it to Local builder before you commit.");
+  expect((await doubtsItem(page)).state).toBe("needs_you");
+  await screenshot("doubts-approve-waits");
+
+  // Send 1 change resolves Request changes with the answer as the note.
+  await bar.getByRole("button", { name: "Review answers" }).click();
+  await wizard.waitFor();
+  await wizard.getByRole("button", { name: "Send 1 change to Local builder" }).click();
+  await expect.poll(async () => (await doubtsItem(page)).steps[0]?.changesNote, { message: "the note of Request changes" }).toBe(
+    'My answers to your questions about this change. Change the work to match them:\n- "Keep the old name as an alias?": you suggested "No". My answer: "Yes"',
+  );
+});
+
+flow("a Builder's doubt kept as it is: Commit as it is approves with no note", async ({ page, resize }) => {
+  await resize(1440, 1000);
+  const full = await openDoubts(page);
+  await full.locator(".ex-decision .answer-btn").click();
+  const wizard = full.locator(".wizard");
+  await wizard.waitFor();
+  await wizard.getByRole("button", { name: /^Skip/ }).click();
+  await wizard.getByRole("button", { name: /^Commit as it is/ }).click();
+  await expect.poll(async () => (await doubtsItem(page)).state, { message: "the item runs on" }).not.toBe("needs_you");
+  expect((await doubtsItem(page)).notes ?? []).toEqual([]);
 });
 
 flow("free text and Something else: typed words change the answer, and a number inside a field is text", async ({ page, resize }) => {
@@ -110,8 +184,8 @@ flow("free text and Something else: typed words change the answer, and a number 
   await wizard.getByRole("button", { name: "Next" }).click();
   await wizard.getByRole("button", { name: "Skip · Architect decides" }).click();
   const rows = (await wizard.locator(".wz-answer").allInnerTexts()).map(squash);
-  expect(rows[0]).toBe("1 Weather source Our own proxy, 7 changed Change");
+  expect(rows[0]).toBe("1 Weather source Our own proxy, 7 changed ! Written for Architect's pick, which you changed: Each visitor's browser sends its IP address to Open-Meteo. Change");
   expect(rows[3]).toBe("4 Where is the display? Delft changed Change");
-  // The risk belongs to the pick that was dropped: the box holds only the plan's own.
-  expect(await wizard.locator(".risks-box li").allInnerTexts().then((texts) => texts.map(squash))).toEqual(["! A free service with no uptime promise."]);
+  // Tokama cannot know that the typed answer removes the risk: the box keeps it beside the plan's own.
+  expect(await wizard.locator(".risks-box li").allInnerTexts().then((texts) => texts.map(squash))).toEqual(["! Each visitor's browser sends its IP address to Open-Meteo.", "! A free service with no uptime promise."]);
 });

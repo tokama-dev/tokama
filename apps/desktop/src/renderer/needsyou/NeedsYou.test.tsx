@@ -209,6 +209,44 @@ describe("the Needs you page", () => {
     expect($(".drawer")).toBeNull();
   });
 
+  it("a change approval row with a Builder's doubts leads with Answer N, and Approve is not the filled button", async () => {
+    const doubting = {
+      ...older,
+      id: "item_1a2b3c4d-0097-4a1b-8c1d-000000000097",
+      title: "Show tax on the receipt total",
+      workflowId: "builtin/quick-change",
+      decision: {
+        id: "decision_aaaaaaaa-0000-4000-8000-0000000000c2",
+        kind: "plan_approval",
+        stepIndex: 0,
+        question: "Commit this change?",
+        hasDiff: true,
+        choices: [
+          { id: "approve", label: "Approve and commit" },
+          { id: "request_changes", label: "Request changes" },
+          { id: "stop", label: "Stop" },
+        ],
+      },
+      steps: [
+        {
+          name: "Change",
+          stage: "review",
+          state: "needs_you",
+          agentId: "local-builder",
+          data: "none",
+          runs: 1,
+          maxAttempts: 3,
+          attempts: [{ attempt: 1, result: "passed", checks: [], said: { source: "headline", headline: "Added tax.", points: [], morePoints: 0, bodyBytes: 10, asks: { questions: [{ title: "Keep the old name too?", type: "pick", options: ["Yes", "No"], picks: [1] }], moreQuestions: 0 } } }],
+        },
+      ],
+    } as unknown as ItemRecord;
+    const fake = fakeBridge(CONNECTED, { boardItems: [...withoutWaiting, doubting], commandReply: () => ({ ok: true, data: null }) });
+    await render(fake.bridge);
+    await openPage();
+    expect(text(".nr-row .answer-btn")?.replace(/\s+/g, "")).toBe("Answer1→");
+    expect($$(".nr-row .btn-primary:not(.answer-btn)")).toHaveLength(0);
+  });
+
   it("a change approval row lists the changed files, answers with Approve and commit or a note, and Review the diff opens the drawer on its Diff tab", async () => {
     const change = {
       ...older,

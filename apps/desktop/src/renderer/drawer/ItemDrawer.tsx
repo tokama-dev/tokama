@@ -655,6 +655,7 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           agent={askerName}
           then={nextStep === undefined ? undefined : { step: nextStep.name, agent: stepAgent(nextStep, setup?.agents ?? []).name }}
           plan={waiting}
+          change={item.change}
           mode={item.decision.kind === "agent_question" ? "reply" : item.decision.hasDiff === true ? "doubts" : "plan"}
           busy={busy}
           onBuild={(note) => resolve(item.decision!, "approve", note)}

@@ -10,7 +10,8 @@ import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { flagsView, raisesRisk, ROW_FLAGS_SHOWN } from "../../shared/flag-words.js";
 import { planFallback, planIsEmpty, previousPlan } from "../../shared/plan-summary.js";
 import { AnswersGo, useAnswersOver } from "../drawer/AnswersGo.js";
-import { questionKey } from "../drawer/answer-view.js";
+import { openQuestions, questionKey } from "../drawer/answer-view.js";
+import { AnswerButton } from "../ui/AnswerButton.js";
 import { approveBlocked, approveNote, dropAnswers } from "../drawer/wizard.js";
 import { checkedRow } from "../drawer/measured-view.js";
 import { FlagLine } from "../ui/FlagList.js";
@@ -228,6 +229,8 @@ function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReview
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
   // The row can be gone when the reply arrives (the answer worked and the item moved on).
   const tooLong = useAnswersOver(item) > 0;
+  // A Builder's doubts on a commit: "Answer N" leads, so Approve is not the first thing to click.
+  const doubts = decision?.kind === "plan_approval" && decision.hasDiff === true ? openQuestions(item) : 0;
   const mounted = useRef(true);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -327,7 +330,7 @@ function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReview
           {notice !== undefined && <NoticeLine notice={notice} />}
         </PlanCard>
       )}
-      {plan !== undefined && approval !== undefined && <AnswersGo item={item} onReview={onAnswer === undefined ? undefined : () => onAnswer(item.id)} />}
+      {approval !== undefined && <AnswersGo item={item} {...(row.agent?.name !== undefined && { agent: row.agent.name })} onReview={onAnswer === undefined ? undefined : () => onAnswer(item.id)} />}
       {plan === undefined && fallback !== undefined && <PlanFallback kind={fallback} agent={row.agent?.name} />}
       {plan === undefined && preview !== "" && (
         <div className="nr-output">
@@ -357,7 +360,9 @@ function Row({ row, index, bridge, setup, selected, onSelect, onAnswer, onReview
           key={decision.id}
           decision={decision}
           busy={busy}
-          primary={index === 0}
+          approveBlocked={tooLong}
+          primary={index === 0 && doubts === 0}
+          lead={doubts > 0 && onAnswer !== undefined ? <AnswerButton count={doubts} context={item.title} pulseKey={questionKey(item)} onClick={() => onAnswer(item.id)} /> : undefined}
           context={item.title}
           agent={row.agent?.name}
           run={nextRunLine(item.steps[decision.stepIndex])}
