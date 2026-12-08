@@ -9,8 +9,11 @@ import {
   GIT_SAFE_CONFIG,
   SNAPSHOT_LIMITS,
   createGit,
+  parseDiffRaw,
   parseGitVersion,
   parseNumstat,
+  parseNumstatRenames,
+  splitRawAndNumstat,
   parseStatus,
   parseWorktreeList,
   supportsNoLazyFetch,
@@ -1282,6 +1285,51 @@ describe("API on a real repo", () => {
     ]);
   });
 
+  it("diffFiles in one call gives what two calls (raw, then numstat) give, with renames, binary files, odd names, mode changes and deletions", SLOW, async () => {
+    const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i}\n`).join("");
+    write(join(repo, ":colon.txt"), lines(30));
+    write(join(repo, "tab\there.txt"), lines(5));
+    write(join(repo, "gone.txt"), "gone\n");
+    write(join(repo, "mode.sh"), "echo\n");
+    write(join(repo, "bin.dat"), "a\0b\0");
+    write(join(repo, "1\t2\t3.txt"), "looks like a count\n");
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "more");
+    const from = value(await git.revParse(repo, "HEAD^{tree}"));
+    // A rename onto a name that starts with a colon is the case a walk by field start would get wrong.
+    await plain(repo, "mv", ":colon.txt", ":renamed.txt");
+    write(join(repo, ":renamed.txt"), `${lines(30)}more\n`);
+    await plain(repo, "mv", "tab\there.txt", "5 6 7.txt");
+    rmSync(join(repo, "gone.txt"));
+    chmodSync(join(repo, "mode.sh"), 0o755);
+    write(join(repo, "bin.dat"), "a\0b\0c\0");
+    write(join(repo, "new.txt"), "");
+    write(join(repo, "a.txt"), "two\n");
+    value(await git.addAll(repo));
+    const to = value(await git.writeTree(repo));
+
+    const one = value(await git.diffFiles(repo, from, to));
+    const common = ["-z", "--no-abbrev", "--find-renames", "-O/dev/null", "--no-relative", ...DIFF_SAFE, "--ignore-submodules=none", from, to, "--"];
+    const raw = parseDiffRaw(await plain(repo, "diff", "--raw", ...common));
+    const counts = new Map(parseNumstatRenames(await plain(repo, "diff", "--numstat", ...common)).map((entry) => [entry.path, entry]));
+    const two = raw.map((entry) => ({ ...entry, added: counts.get(entry.path)?.added ?? null, removed: counts.get(entry.path)?.removed ?? null }));
+    expect(one).toEqual(two);
+    // The fixture covers what it claims to.
+    expect(one.map((entry) => entry.status).sort()).toEqual(["A", "D", "M", "M", "M", "R", "R"]);
+    expect(one.find((entry) => entry.path === ":renamed.txt")).toMatchObject({ status: "R", oldPath: ":colon.txt", added: 1, removed: 0 });
+    expect(one.find((entry) => entry.path === "bin.dat")).toMatchObject({ added: null, removed: null });
+  });
+
+  it("splitRawAndNumstat walks the records: a path that starts with a colon or looks like a count is not taken for the other part", () => {
+    const meta = (status: string) => `:100644 100644 ${"a".repeat(40)} ${"b".repeat(40)} ${status}`;
+    const out = [meta("M"), "a.txt", meta("R90"), ":old", ":new", "1\t2\ta.txt", "3\t4\t", ":old", ":new", ""].join("\0");
+    const { raw, numstat } = splitRawAndNumstat(out);
+    expect(raw).toBe([meta("M"), "a.txt", meta("R90"), ":old", ":new", ""].join("\0"));
+    expect(numstat).toBe(["1\t2\ta.txt", "3\t4\t", ":old", ":new", ""].join("\0"));
+    expect(splitRawAndNumstat("")).toEqual({ raw: "", numstat: "" });
+    expect(splitRawAndNumstat(["1\t2\ta.txt", ""].join("\0"))).toEqual({ raw: "", numstat: "1\t2\ta.txt\0" });
+  });
+
   it("on a git older than 2.41 the tree diffs run without --attr-source, and read an unreadable version the same way", SLOW, async () => {
     const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
     for (const version of ["git version 2.40.4", "not git"]) {
@@ -1305,7 +1353,7 @@ describe("API on a real repo", () => {
       value(await old.diffPatch(repo, from, tree, 100_000));
       value(await old.diffFiles(repo, from, tree));
       const diffs = argvs.filter((argv) => argv.includes("diff"));
-      expect(diffs).toHaveLength(4);
+      expect(diffs).toHaveLength(3);
       for (const argv of diffs) expect(argv.some((arg) => arg.startsWith("--attr-source"))).toBe(false);
       // The version is read once, not per diff.
       expect(argvs.filter((argv) => argv.includes("--version"))).toHaveLength(1);

@@ -868,16 +868,16 @@ export function createGit(options: GitOptions): Git {
     },
     async diffFiles(repo, from, to) {
       const attrs = await attributesFrom(from);
-      const rawArgs = [...attrs, "diff", "--raw", "-z", "--no-abbrev", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
-      const refused = refuseOption(rawArgs, from, to);
+      // One call: with both formats git writes every `--raw` record first and then every `--numstat` record.
+      const args = [...attrs, "diff", "--raw", "--numstat", "-z", "--no-abbrev", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];
+      const refused = refuseOption(args, from, to);
       if (refused !== undefined) return refused;
-      const listed = await git(repo, rawArgs);
+      const listed = await git(repo, args);
       if (!listed.ok) return listed;
-      const counted = await git(repo, [...attrs, "diff", "--numstat", "-z", ...RENAMES, ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"]);
-      if (!counted.ok) return counted;
-      const counts = new Map(parseNumstatRenames(counted.value).map((entry) => [entry.path, entry]));
+      const { raw: rawRecords, numstat } = splitRawAndNumstat(listed.value);
+      const counts = new Map(parseNumstatRenames(numstat).map((entry) => [entry.path, entry]));
       return ok(
-        parseDiffRaw(listed.value).map((entry) => {
+        parseDiffRaw(rawRecords).map((entry) => {
           const count = counts.get(entry.path);
           return { ...entry, added: count?.added ?? null, removed: count?.removed ?? null };
         }),
@@ -1456,6 +1456,22 @@ export function parseDiffRaw(out: string): { status: string; path: string; oldPa
     }
   }
   return entries;
+}
+
+/**
+ * Splits the output of `diff --raw --numstat -z` into its two parts. The raw records come first:
+ * each is a `:<modes> <blobs> <status>` field followed by one path (two after a rename or copy), so
+ * the parts are told apart by walking the records, never by looking at the paths. A numstat record
+ * starts with a count or `-`, never with `:`.
+ */
+export function splitRawAndNumstat(out: string): { raw: string; numstat: string } {
+  const fields = out.split("\0");
+  let end = 0;
+  while (end < fields.length && fields[end]!.startsWith(":")) {
+    const status = (fields[end]!.split(" ")[4] ?? "").slice(0, 1);
+    end += status === "R" || status === "C" ? 3 : 2;
+  }
+  return { raw: fields.slice(0, end).map((field) => `${field}\0`).join(""), numstat: fields.slice(end).join("\0") };
 }
 
 /**
