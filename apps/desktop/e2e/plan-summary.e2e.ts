@@ -165,7 +165,7 @@ flow("the full view opens the Output tab on the summary with the plan closed und
   // The full plan is one closed line: parts, size and read time.
   const fold = doc.locator(".plan-fold-line");
   expect(await fold.getAttribute("aria-expanded")).toBe("false");
-  expect((await fold.innerText()).replace(/\s+/g, " ")).toMatch(/^Full plan 4 parts · [\d.]+ KB · about 2 min$/);
+  await expect.poll(async () => (await fold.innerText()).replace(/\s+/g, " ")).toMatch(/^Full plan 4 parts · [\d.]+ KB · about 2 min$/);
   expect(await doc.locator(".step-output-text").count()).toBe(0);
   await screenshot("44-output-summary");
   await fold.click();

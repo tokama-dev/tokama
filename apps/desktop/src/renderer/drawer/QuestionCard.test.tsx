@@ -45,7 +45,7 @@ const decision = (asks: Partial<NonNullable<Decision["asks"]>> = {}): Decision =
     stepIndex: 0,
     question: "Builder asks: Which parser?",
     askedAt: 1,
-    asks: { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0, session: "same", round: 1, ...asks },
+    asks: { questions: [{ title: "Which parser?", type: "pick", options: ["lib", "tools"], picks: [] }], moreQuestions: 0, session: "same", round: 1, ...asks },
     choices: [
       { id: "reply", label: "Send to Builder" },
       { id: "stop", label: "End without answering" },
@@ -187,7 +187,7 @@ describe("QuestionCard", () => {
   });
 
   it("renders engine text as text, never as markup", () => {
-    show({ decision: decision({ question: "<img src=x onerror=alert(1)>", options: ["<b>bold</b>"] }) });
+    show({ decision: decision({ questions: [{ title: "<img src=x onerror=alert(1)>", type: "pick", options: ["<b>bold</b>"], picks: [] }] }) });
     expect($("img")).toBeNull();
     expect($("b")).toBeNull();
     expect($(".question-text")?.textContent).toBe("<img src=x onerror=alert(1)>");

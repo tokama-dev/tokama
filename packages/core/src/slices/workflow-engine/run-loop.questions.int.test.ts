@@ -337,8 +337,64 @@ describe("run loop: processes a step left running", () => {
   });
 });
 
+describe("run loop: questions that ride on an approval", () => {
+  const PLAN_STEPS = [{ id: "plan", doneWhen: "you approve" }, { id: "build" }] as const;
+  const PLAN_TEXT = "The plan.\nHEADLINE: Fetch the weather.\nCHOICE: Weather source | Unsure: Open-Meteo | the page calls it\nREACH: files | src/weather.js\nREACH: deps | none\nREACH: services | api.open-meteo.com\nREACH: secrets | none\nRISK: Visitors' IPs go to Open-Meteo. | 1";
+  const QUESTIONS = "ASK: What should the sky show? | multi | Sun* | Clouds* | Snow\nASK: Where is the display? | text | Rotterdam*";
+  let current: RunLoop;
+
+  it("a plan with questions opens its approval with them: the attempt passes, no question stops the step", SLOW, async () => {
+    current = engine(fakeRuntime([says(`${PLAN_TEXT}\n${QUESTIONS}`)]));
+    const id = await start(current, workflow([...PLAN_STEPS]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "plan" });
+    expect(story(id)).not.toContain("decision agent_question plan");
+    const said = item(id).steps[0]?.attempts[0]?.said;
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    expect(said?.asks?.questions.map((q) => [q.type, q.title])).toEqual([["multi", "What should the sky show?"], ["text", "Where is the display?"]]);
+    expect(said?.plan?.riskLinks).toEqual([{ risk: 0, choice: 0 }]);
+    // The questions are then the plan's, and the next step is given the answers as a note with Approve.
+    const resolved = await current.resolveDecision(id, openDecision(id)!.id, "approve", 'My answers to the questions the plan left open.\n- "Where is the display?": no pick. My answer: Delft');
+    expect(resolved.ok).toBe(true);
+  });
+
+  it("a plan that wrote questions and no plan lines still stops the step as a question", SLOW, async () => {
+    current = engine(fakeRuntime([says(`Too vague.\nHEADLINE: Need answers.\n${QUESTIONS}`)]));
+    const id = await start(current, workflow([...PLAN_STEPS]));
+    expect(openDecision(id)).toMatchObject({ kind: "agent_question", asks: { questions: [{ type: "multi" }, { type: "text" }] } });
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "asked" });
+  });
+
+  it("REACH lines that say none do not count as a plan: the question still stops the step", SLOW, async () => {
+    const none = ["files", "deps", "services", "secrets"].map((kind) => `REACH: ${kind} | none`).join("\n");
+    current = engine(fakeRuntime([says(`Too vague.\nHEADLINE: Need answers.\n${none}\n${QUESTIONS}`)]));
+    const id = await start(current, workflow([...PLAN_STEPS]));
+    expect(openDecision(id)).toMatchObject({ kind: "agent_question" });
+  });
+
+  it("a Builder's doubts about its change ride on the commit approval", SLOW, async () => {
+    current = engine(fakeRuntime([edits(FIXED, `Done.\nHEADLINE: Fixed it.\nASK: Keep the old name too? | pick | Yes | No*`)]));
+    const id = await start(current, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "change", tree: expect.stringMatching(/^[0-9a-f]{40,64}$/) });
+    expect(item(id).steps[0]?.attempts[0]?.said?.asks?.questions).toEqual([{ title: "Keep the old name too?", type: "pick", options: ["Yes", "No"], picks: [1] }]);
+  });
+
+  it("questions in a reply that writes lines the step does not decide on are ignored, and a malformed line never fails the step", SLOW, async () => {
+    current = engine(fakeRuntime([edits(FIXED, "Done.\nHEADLINE: Fixed it.\nASK: | | |\nASK: Which? | pick")]));
+    const id = await start(current, workflow([BUILD_CHECKED]));
+    expect(item(id)).toMatchObject({ state: "done" });
+    expect(item(id).steps[0]?.attempts[0]?.said).not.toHaveProperty("asks");
+  });
+
+  it("a malformed line on a plan becomes a free-text question and the approval still opens", SLOW, async () => {
+    current = engine(fakeRuntime([says(`${PLAN_TEXT}\nASK: Keep it for an hour, maybe?`)]));
+    const id = await start(current, workflow([...PLAN_STEPS]));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval" });
+    expect(item(id).steps[0]?.attempts[0]?.said?.asks?.questions).toEqual([{ title: "Keep it for an hour, maybe?", type: "text", options: [], picks: [], unread: true }]);
+  });
+});
+
 describe("run loop: an agent's question", () => {
-  const ASKING = "I cannot tell which parser.\nHEADLINE: Need an answer.\nASK: Which parser?\nOPTION: lib\nOPTION: tools";
+  const ASKING = "I cannot tell which parser.\nHEADLINE: Need an answer.\nASK: Which parser? | pick | lib | tools";
   const BUILD = () => workflow([BUILD_CHECKED]);
   let current: RunLoop;
   const started = async (runtime: AgentRuntime, tpl = BUILD()): Promise<ItemId> => {
@@ -357,13 +413,13 @@ describe("run loop: an agent's question", () => {
     const id = await started(runtime);
     expect(story(id)).toEqual(["item_created", "worktree_added", "baseline_recorded", "step_started build", "attempt build#1", "process_started", "usage_recorded", "attempt_ended build#1 asked", "decision agent_question build"]);
     const asked = openDecision(id)!;
-    expect(asked).toMatchObject({ kind: "agent_question", stepId: "build", asks: { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0, session: "new", round: 1 } });
+    expect(asked).toMatchObject({ kind: "agent_question", stepId: "build", asks: { questions: [{ title: "Which parser?", type: "pick", options: ["lib", "tools"], picks: [] }], moreQuestions: 0, session: "new", round: 1 } });
     expect(asked.choices).toEqual([
       { id: "reply", label: "Send to builder" },
       { id: "stop", label: "End without answering" },
     ]);
     expect(item(id).state).toBe("needs_you");
-    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "asked", said: { asks: { question: "Which parser?" } } });
+    expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "asked", said: { asks: { questions: [{ title: "Which parser?" }] } } });
     expect(runtime.calls).toHaveLength(1);
     expect(runtime.calls[0]?.request.prompt).toContain(RULES.ASK);
   });
@@ -385,8 +441,8 @@ describe("run loop: an agent's question", () => {
   });
 
   it("reads an ASK line even when the agent left the HEADLINE line out", SLOW, async () => {
-    const id = await started(fakeRuntime([says("Too vague to act on.\n\nASK: Which endpoint?\nOPTION: /orders")]));
-    expect(openDecision(id)).toMatchObject({ kind: "agent_question", asks: { question: "Which endpoint?", options: ["/orders"] } });
+    const id = await started(fakeRuntime([says("Too vague to act on.\n\nASK: Which endpoint? | pick | /orders")]));
+    expect(openDecision(id)).toMatchObject({ kind: "agent_question", asks: { questions: [{ title: "Which endpoint?", options: ["/orders"] }] } });
   });
 
   it("a reply continues the session of the asking attempt on a CLI that resumes: the answer and the rules, not the first prompt again", SLOW, async () => {
@@ -405,6 +461,17 @@ describe("run loop: an agent's question", () => {
     expect(item(id).state).toBe("done");
     // The first call never asked to continue anything.
     expect(runtime.calls[0]?.request).not.toHaveProperty("resume");
+  });
+
+  it("a reply with several answers reaches the next prompt whole, not cut at the length of a note", SLOW, async () => {
+    const runtime = fakeRuntime([saysInSession(ASKING, "sess-1"), edits(FIXED)], { resumes: true });
+    const id = await started(runtime);
+    const answers = Array.from({ length: 6 }, (_, at) => `- "Question ${at + 1}": keep your pick`).join("\n");
+    const long = `My answers to your questions. Go on with them:\n${answers}\n- "Last": you suggested "a". My answer: ${"word ".repeat(150)}END-OF-ANSWERS`;
+    expect(long.length).toBeGreaterThan(600);
+    await reply(id, long);
+    const prompt = runtime.calls[1]!.request.prompt;
+    expect(prompt).toContain("Note 1 (given at build):\n" + long);
   });
 
   it("a token in an earlier note is scrubbed from the notes the resumed session gets", SLOW, async () => {
@@ -426,7 +493,7 @@ describe("run loop: an agent's question", () => {
     const second = runtime.calls[1]!.request;
     expect(second).not.toHaveProperty("resume");
     expect(second.prompt).toContain("Fix the app");
-    expect(second.prompt).toMatch(/name="your question"[^]*ASK: Which parser\?\nOPTION: lib\nOPTION: tools[^]*Your reply:\nI cannot tell which parser\./);
+    expect(second.prompt).toMatch(/name="your question"[^]*ASK: Which parser\? \| pick \| lib \| tools[^]*Your reply:\nI cannot tell which parser\./);
     expect(second.prompt).toMatch(/name="the engineer's answer"[^]*\nUse lib\.\n/);
     expect(item(id).steps[0]?.attempts[1]).toMatchObject({ result: "passed", reply: { toAttempt: 1, sameSession: false } });
   });
@@ -497,13 +564,13 @@ describe("run loop: an agent's question", () => {
     expect(runtime.calls[1]?.request.prompt).not.toContain("Fix the app");
     const retry = runtime.calls[2]!.request;
     expect(retry).not.toHaveProperty("resume");
-    expect(retry.prompt).toMatch(/name="your question"[^]*ASK: Which parser\?\nOPTION: lib\nOPTION: tools/);
+    expect(retry.prompt).toMatch(/name="your question"[^]*ASK: Which parser\? \| pick \| lib \| tools/);
     expect(retry.prompt).toMatch(/name="the engineer's answer"[^]*\nUse lib\.\n/);
     expect(item(id).state).toBe("done");
   });
 
   it("every new session of the step gets all question and answer pairs, oldest first", SLOW, async () => {
-    const second = "Still unclear.\nHEADLINE: Need another answer.\nASK: Which folder?\nOPTION: src";
+    const second = "Still unclear.\nHEADLINE: Need another answer.\nASK: Which folder? | pick | src";
     const runtime = fakeRuntime([says(ASKING), says(second), edits(FIXED)]);
     const id = await started(runtime);
     await reply(id, "Use lib.");

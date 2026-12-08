@@ -223,7 +223,7 @@ describe("the checks grid", () => {
 
 describe("a question the agent asked", () => {
   const first = wholeItem.steps[1]!.attempts![0]!;
-  const asks = { question: "Which parser?", options: ["lib"], moreOptions: 0 };
+  const asks = { questions: [{ title: "Which parser?", type: "pick", options: ["lib"], picks: [] }], moreQuestions: 0 };
   const asked = { ...first, result: "asked", checks: [], said: { source: "headline", headline: "Need an answer.", points: [], morePoints: 0, bodyBytes: 4, asks } };
   const answered = { ...first, attempt: 2, startedAt: 3_000, why: undefined };
 

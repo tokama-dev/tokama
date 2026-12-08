@@ -503,7 +503,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
     // The item is seen once it has loaded in the full view, whatever it shows then: only what is asked at that moment opens
     // the wizard. A question that comes later never opens it over what you read.
     wizardFor.current = itemId;
-    if (hasQuestions) toQuestion();
+    // A Builder's doubts at "Commit this change?" never open the wizard by themselves: the flags, the diff and the checks stay in view.
+    if (hasQuestions && item?.decision?.hasDiff !== true) toQuestion();
   }, [full, loadedHere, hasQuestions, itemId]);
   useEffect(() => {
     if (wizardShown && item?.decision !== undefined) markPulsed(questionKey(item));
@@ -654,6 +655,8 @@ export function ItemDrawer({ bridge, itemId, setup, onClose, diffAsked, onCheckA
           agent={askerName}
           then={nextStep === undefined ? undefined : { step: nextStep.name, agent: stepAgent(nextStep, setup?.agents ?? []).name }}
           plan={waiting}
+          change={item.change}
+          mode={item.decision.kind === "agent_question" ? "reply" : item.decision.hasDiff === true ? "doubts" : "plan"}
           busy={busy}
           onBuild={(note) => resolve(item.decision!, "approve", note)}
           onSendBack={(note) => resolve(item.decision!, "request_changes", note)}

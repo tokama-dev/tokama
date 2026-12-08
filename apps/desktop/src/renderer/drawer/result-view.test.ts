@@ -358,7 +358,7 @@ describe("a record the workflow's own words do not describe", () => {
 });
 
 describe("unansweredQuestion", () => {
-  const asks = { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0 };
+  const asks = { questions: [{ title: "Which parser?", type: "pick", options: ["lib", "tools"], picks: [] }], moreQuestions: 0 };
   const stopped = (state: string, result = "asked"): ItemRecord =>
     ({
       id: "item_1a2b3c4d-0001-4a1b-8c1d-000000000001",

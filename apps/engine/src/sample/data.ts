@@ -55,6 +55,12 @@ export const LIMIT_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b6f"
 /** The Setup failed item's question: the setup command failed before the checks, so they did not run. */
 export const SETUP_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b70";
 
+/** The change with a Builder's doubt: its "Commit this change?" question. */
+export const DOUBTS_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b81";
+
+/** The plan with the agent's own questions: its question. */
+export const STRUCTURED_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b80";
+
 /** The Agent question item's question: its Fix step asked which export to rename and changed no file. */
 export const QUESTION_DECISION_ID = "decision_5e1c9a7b-3f2d-4c8e-9a6b-1d2e3f4a5b71";
 
@@ -129,6 +135,10 @@ export const ITEM_IDS = {
   dependencyUpgrade: "item_1a2b3c4d-0015-4a1b-8c1d-000000000015",
   /** A done task that changed binary files only: its risk is not rated. */
   imageSwap: "item_1a2b3c4d-0016-4a1b-8c1d-000000000016",
+  /** A Quick change task whose change waits for approval with a doubt of its Builder on the same card. */
+  builderDoubts: "item_1a2b3c4d-0033-4a1b-8c1d-000000000033",
+  /** A Plan and build task whose plan carries the agent's own questions: pick one, yes or no, pick several, free text and a line that could not be read. */
+  structuredQuestions: "item_1a2b3c4d-0032-4a1b-8c1d-000000000032",
   /** A Plan and build task whose Plan step waits for approval, and whose agent wrote no choice, reach and risk lines. */
   planNoLines: "item_1a2b3c4d-0018-4a1b-8c1d-000000000018",
   /** An Ask item that read two more repos and ended done: its answer names the repo the cause is in. */
@@ -607,6 +617,38 @@ const SAID_PLAN = {
     ],
     risks: ["The reserve call adds a network hop to checkout.", "The migration adds a table; DROP TABLE undoes it."],
     moreRisks: 0,
+  },
+};
+
+/** What the Architect said of the weather plan: one Unsure choice with the risk that belongs to it, and four questions, one of each answer type and one line that could not be read. */
+const SAID_STRUCTURED = {
+  source: "headline",
+  headline: "Fetch the weather from Open-Meteo and draw it on the night sky: 3 files, nothing new to install.",
+  points: ["The page calls the weather service itself when it loads."],
+  morePoints: 0,
+  bodyBytes: 900,
+  readMinutes: 1,
+  plan: {
+    choices: [{ open: "Weather source", picked: "Open-Meteo, called by the page", means: "decides who talks to an outside service", unsure: true }, { open: "Refresh", picked: "every 15 min" }],
+    moreChoices: 0,
+    reach: [
+      { kind: "files", value: "3 files in lobby-display" },
+      { kind: "deps", none: true },
+      { kind: "services", value: "api.open-meteo.com", note: "called by the page when it runs" },
+      { kind: "secrets", none: true },
+    ],
+    risks: ["Each visitor's browser sends its IP address to Open-Meteo.", "A free service with no uptime promise."],
+    moreRisks: 0,
+    riskLinks: [{ risk: 0, choice: 0 }],
+  },
+  asks: {
+    questions: [
+      { title: "Use the real sunrise and sunset?", type: "pick", options: ["Yes", "No"], picks: [1], why: "With fixed hours the sun shows in the dark on winter mornings." },
+      { title: "What should the sky show?", type: "multi", options: ["Sun or moon", "Clouds", "Rain", "Snow", "Wind"], picks: [0, 1, 2], why: "Each one is a drawing to build and test." },
+      { title: "Where is the display?", type: "text", options: ["Rotterdam"], picks: [0], why: "The weather is fetched for this place." },
+      { title: "Should the page keep the last weather when it reloads, maybe for an hour or so?", type: "text", options: [], picks: [], unread: true },
+    ],
+    moreQuestions: 0,
   },
 };
 
@@ -1157,6 +1199,55 @@ function rawItems(now: number): RawItem[] {
         attempts: [{ attempt: 1, result: "passed", checks: ["pnpm test", "pnpm lint"].map((command) => ({ command, passed: true, exitCode: 0 })) }],
       })),
     },
+    // A change to approve with a doubt of its Builder: the question rides on "Commit this change?", and the flags of the change stay in view.
+    {
+      ...base,
+      id: ITEM_IDS.builderDoubts,
+      kind: "task",
+      workflowId: workflows.quickChange.id,
+      title: "Rename the cache helper in inventory-service",
+      text: "Rename the cache helper in inventory-service to match the other helpers.",
+      repoIds: ["inventory-service"],
+      privacy: "local_only",
+      state: "needs_you",
+      createdAt: ago(now, 3),
+      cardLine: "Commit this change?",
+      change: quickChangeSummary,
+      decision: {
+        id: DOUBTS_DECISION_ID,
+        askedAt: ago(now, 2),
+        kind: "plan_approval",
+        stepIndex: 0,
+        question: "Commit this change?",
+        why: "Local builder changed 4 files in a worktree of inventory-service and has a question about the change. Nothing is committed until you approve.",
+        hasDiff: true,
+        choices: [
+          { id: "approve", label: "Approve and commit" },
+          { id: "request_changes", label: "Request changes…" },
+          { id: "stop", label: "Stop" },
+        ],
+      },
+      steps: steps(workflows.quickChange, ["needs_you"], { 0: "waits for you" }).map((step) => ({
+        ...step,
+        runs: 1,
+        maxAttempts: 3,
+        attempts: [
+          {
+            attempt: 1,
+            result: "passed",
+            checks: ["pnpm test", "pnpm lint"].map((command) => ({ command, passed: true, exitCode: 0 })),
+            said: {
+              source: "headline",
+              headline: "Renamed the cache helper in 4 files.",
+              points: ["Every caller uses the new name."],
+              morePoints: 0,
+              bodyBytes: 300,
+              asks: { questions: [{ title: "Keep the old name as an alias?", type: "pick", options: ["Yes", "No"], picks: [1], why: "Other services may still import the old name." }], moreQuestions: 0 },
+            },
+          },
+        ],
+      })),
+    },
     {
       ...base,
       id: ITEM_IDS.planApproval,
@@ -1426,7 +1517,7 @@ export function sampleQuestionItems(now: number): RawItem[] {
         kind: "agent_question",
         stepIndex: 0,
         question: "Local builder asks: Which export do you mean, OrderStatus or PaymentStatus?",
-        asks: { question: "Which export do you mean, OrderStatus or PaymentStatus?", options: ["OrderStatus", "PaymentStatus", "Both, keep their names in sync"], moreOptions: 0, session: "same", round: 1 },
+        asks: { questions: [{ title: "Which export do you mean, OrderStatus or PaymentStatus?", type: "pick", options: ["OrderStatus", "PaymentStatus", "Both, keep their names in sync"], picks: [] }], moreQuestions: 0, session: "same", round: 1 },
         choices: [
           { id: "reply", label: "Send to Local builder" },
           { id: "stop", label: "End without answering" },
@@ -1449,10 +1540,47 @@ export function sampleQuestionItems(now: number): RawItem[] {
                     points: [],
                     morePoints: 0,
                     bodyBytes: 220,
-                    asks: { question: "Which export do you mean, OrderStatus or PaymentStatus?", options: ["OrderStatus", "PaymentStatus", "Both, keep their names in sync"], moreOptions: 0 },
+                    asks: { questions: [{ title: "Which export do you mean, OrderStatus or PaymentStatus?", type: "pick", options: ["OrderStatus", "PaymentStatus", "Both, keep their names in sync"], picks: [] }], moreQuestions: 0 },
                   },
                 },
               ],
+            }
+          : step,
+      ),
+    },
+    // A plan that carries the agent's own questions next to a choice it is unsure about, one of each answer type and a line Tokama could not read; the plan's first risk belongs to the unsure choice.
+    {
+      ...base,
+      id: ITEM_IDS.structuredQuestions,
+      kind: "task",
+      workflowId: workflows.planAndBuild.id,
+      title: "Show the weather on the lobby display",
+      text: "Show the weather on the lobby display page, drawn on the night sky.",
+      repoIds: ["orders-api"],
+      privacy: "local_and_cloud",
+      state: "needs_you",
+      createdAt: ago(now, 1),
+      cardLine: "Build it this way?",
+      decision: {
+        id: STRUCTURED_DECISION_ID,
+        askedAt: ago(now, 1),
+        kind: "plan_approval",
+        stepIndex: 0,
+        question: "Build it this way?",
+        why: "Architect finished step Plan. Build starts after you approve.",
+        choices: [
+          { id: "approve", label: "Approve and start Build" },
+          { id: "request_changes", label: "Change the plan…" },
+          { id: "stop", label: "Stop" },
+        ],
+      },
+      steps: steps(workflows.planAndBuild, ["needs_you"], { 0: "waits for you" }).map((step, index) =>
+        index === 0
+          ? {
+              ...step,
+              runs: 1,
+              maxAttempts: 3,
+              attempts: [{ attempt: 1, result: "passed", checks: [], said: SAID_STRUCTURED }],
             }
           : step,
       ),
@@ -1489,7 +1617,7 @@ export function sampleQuestionItems(now: number): RawItem[] {
                     points: [],
                     morePoints: 0,
                     bodyBytes: 140,
-                    asks: { question: "Which list is slow, and how slow is it now?", options: ["The orders page", "The export to CSV"], moreOptions: 0 },
+                    asks: { questions: [{ title: "Which list is slow, and how slow is it now?", type: "pick", options: ["The orders page", "The export to CSV"], picks: [] }], moreQuestions: 0 },
                   },
                 },
               ],
@@ -1540,7 +1668,7 @@ export function sampleQuestionItems(now: number): RawItem[] {
                     points: [],
                     morePoints: 0,
                     bodyBytes: 160,
-                    asks: { question: "Run the suite anyway?", options: ["Run it, the commit is expected"], moreOptions: 0 },
+                    asks: { questions: [{ title: "Run the suite anyway?", type: "pick", options: ["Run it, the commit is expected"], picks: [] }], moreQuestions: 0 },
                   },
                 },
                 {

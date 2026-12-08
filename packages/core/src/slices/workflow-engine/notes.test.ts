@@ -124,7 +124,7 @@ describe("which notes an item has", () => {
     );
     expect(givenNotes(item)).toEqual([
       { number: 1, text: "Keep the title.", stepId: "plan", source: "request_changes" },
-      { number: 2, text: "Use the second option.", stepId: "plan", source: "answer" },
+      { number: 2, text: "Use the second option.", stepId: "plan", source: "answer", whole: true },
       { number: 3, text: "Also the footer.", stepId: "build", source: "request_changes" },
     ]);
   });

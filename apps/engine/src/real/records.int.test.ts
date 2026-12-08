@@ -473,7 +473,7 @@ describe("toItemRecord", () => {
   });
 
   it("serves an agent's question: the question as the row line, the suggestions, no run used, and the reply while the step runs again", () => {
-    const asks = { question: "Which parser?", options: ["lib", "tools"], moreOptions: 0 };
+    const asks = { questions: [{ title: "Which parser?", type: "pick" as const, options: ["lib", "tools"], picks: [] }], moreQuestions: 0 };
     const said = { source: "headline" as const, headline: "Need an answer.", points: [], morePoints: 0, bodyBytes: 10, asks };
     let item = append(created(), [
       { type: "step_started", stepId: FIX },

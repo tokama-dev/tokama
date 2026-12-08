@@ -271,7 +271,8 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
       if (event.ran !== undefined) running.ran = event.ran;
       if (event.sessionId !== undefined) running.sessionId = event.sessionId;
       if (event.reply !== undefined) running.reply = event.reply;
-      if ((event.result === "asked") !== (event.said?.asks !== undefined)) return fail("a question is given exactly when result is asked");
+      // An attempt that asked and changed nothing ends as `asked` and carries its questions; questions that ride on a plan or a change the engineer approves are on a passed attempt.
+      if (event.result === "asked" && event.said?.asks === undefined) return fail("an attempt that ended as asked carries its questions");
       if (event.tree !== undefined) {
         if (event.result !== "passed") return fail("tree is given only on a passed attempt");
         running.tree = event.tree;
