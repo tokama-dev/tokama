@@ -80,6 +80,16 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+describe("ancestryProven", () => {
+  it("proves an ancestor and the same commit, and not a commit on another branch", SLOW, async () => {
+    await plain("checkout", "-q", "-b", "side", first);
+    const side = await commit({ "side.txt": "side\n" });
+    expect(await git.ancestryProven(repo, first, second)).toEqual({ ok: true, value: { kind: "proved" } });
+    expect(await git.ancestryProven(repo, second, second)).toEqual({ ok: true, value: { kind: "proved" } });
+    expect(await git.ancestryProven(repo, side, second)).toEqual({ ok: true, value: { kind: "broken" } });
+  });
+});
+
 describe("differingFiles", () => {
   it("finds nothing when the checkout holds what the move wrote", SLOW, async () => {
     expect(await check()).toEqual({ differing: [], unreadable: [] });
@@ -167,13 +177,13 @@ describe("differingFiles", () => {
   describe("attributes that an agent could use to hide a forged file", () => {
     it("names a forged file and a forged .gitattributes that gives both a filter", SLOW, async () => {
       const third = await commit({ ".gitattributes": "*.md text\n", "src/b.txt": "b2\n" });
-      writeFileSync(join(repo, ".gitattributes"), ".gitattributes filter=lfs\nsrc/b.txt filter=lfs\n");
+      writeFileSync(join(repo, ".gitattributes"), ".gitattributes filter=nodriver\nsrc/b.txt filter=nodriver\n");
       writeFileSync(join(repo, "src", "b.txt"), "forged\n");
       expect(await differ(second, third)).toEqual([".gitattributes", "src/b.txt"]);
     });
 
     it("names a forged file when the item's own .gitattributes gives it a filter, ident or encoding that nothing defines", SLOW, async () => {
-      for (const line of ["src/b.txt filter=lfs", "src/b.txt ident", "src/b.txt working-tree-encoding=UTF-8"]) {
+      for (const line of ["src/b.txt filter=nodriver", "src/b.txt ident", "src/b.txt working-tree-encoding=UTF-8"]) {
         const base = await plain("rev-parse", "HEAD");
         const next = await commit({ ".gitattributes": `${line}\n`, "src/b.txt": `${line}\n` });
         writeFileSync(join(repo, "src", "b.txt"), "forged\n");
@@ -183,7 +193,7 @@ describe("differingFiles", () => {
 
     it("names a forged file when the engineer's global attributes file gives it a filter that nothing defines", SLOW, async () => {
       mkdirSync(join(home, ".config", "git"), { recursive: true });
-      writeFileSync(join(home, ".config", "git", "attributes"), "src/b.txt filter=lfs\n");
+      writeFileSync(join(home, ".config", "git", "attributes"), "src/b.txt filter=nodriver\n");
       writeFileSync(join(repo, "src", "b.txt"), "forged\n");
       expect(await differ()).toEqual(["src/b.txt"]);
     });
