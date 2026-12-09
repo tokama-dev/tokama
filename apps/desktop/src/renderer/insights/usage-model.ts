@@ -158,7 +158,7 @@ export function limitShare(percent: number): string {
 }
 
 /** A part of Tokama's own use, a whole percent: "39%". */
-export const usePercent = (percent: number): string => `${percent > 0 && percent < 1 ? "<1" : Math.round(percent)}%`;
+export const percentOfUse = (percent: number): string => `${percent > 0 && percent < 1 ? "<1" : Math.round(percent)}%`;
 
 /** A limit's name in the Limits list: "Session · 5 hours", "Weekly · all models", "Weekly · Fable". */
 const LIMIT_NAMES: Readonly<Record<string, string>> = {
