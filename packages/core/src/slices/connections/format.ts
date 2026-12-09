@@ -5,6 +5,7 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   ConnectionIdSchema,
   MAX_CONNECTION_TOOLS,
+  MAX_TEST_OUTPUT,
   MAX_TEST_REASON,
   MAX_TOOL_DESCRIPTION,
   SecretEnvNameSchema,
@@ -129,7 +130,9 @@ const toolSchema = z.strictObject({
 const testedSchema = z.strictObject({
   at: z.int().nonnegative(),
   ok: z.boolean(),
+  took_ms: z.int().nonnegative().optional(),
   reason: z.string().min(1).max(MAX_TEST_REASON).optional(),
+  output: z.string().min(1).max(MAX_TEST_OUTPUT).optional(),
 });
 
 const common = {
@@ -140,6 +143,9 @@ const common = {
   tools: z.array(toolSchema).max(MAX_CONNECTION_TOOLS).optional(),
   ticked: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS).optional(),
   tested: testedSchema.optional(),
+  // What the last successful Test found: tools that were not listed before, and ticked tools that vanished.
+  new_tools: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS).optional(),
+  gone_tools: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS).optional(),
 };
 
 const entrySchema = z.discriminatedUnion("transport", [

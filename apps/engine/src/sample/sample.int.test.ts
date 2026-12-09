@@ -128,6 +128,21 @@ describe("fake engine mode", () => {
     ]);
   });
 
+  it("serves the facts the Connections screen shows: Test time, a failed Test's output apart from its reason, and a changed tool list", async () => {
+    const { client } = await sampleEngine();
+    const reply = await client.query({ type: "connections" });
+    if (!reply.ok) throw new Error(reply.error.message);
+    const byId = new Map(reply.data.connections.map((connection) => [connection.id, connection]));
+    expect(byId.get("app-insights-prod" as never)?.tested?.tookMs).toBe(820);
+    const failed = byId.get("azure-prod" as never)?.tested;
+    expect(failed).toMatchObject({ ok: false, reason: "The server exited with code 1 before it answered." });
+    expect(failed?.output).toContain("ECONNREFUSED");
+    expect(failed?.reason).not.toContain("ECONNREFUSED");
+    const changed = byId.get("grafana-prod" as never);
+    expect(changed).toMatchObject({ newTools: ["explore-logs"], goneTools: ["export-dashboard"] });
+    expect(changed?.ticked).not.toContain("explore-logs");
+  });
+
   it("has items in every stage, of both kinds and privacy modes, and one that needs a decision", async () => {
     const { client } = await sampleEngine();
     const items = await board(client);

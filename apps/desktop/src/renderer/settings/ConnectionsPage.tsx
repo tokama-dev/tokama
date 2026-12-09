@@ -12,7 +12,7 @@ import { PlugIcon } from "../ui/icons.js";
 import { DialogFrame, Modal } from "../ui/Modal.js";
 import { StatusMark } from "../ui/status.js";
 import { ConnectionForm } from "./ConnectionForm.js";
-import { labelsOf, type ListingChange, stateOf } from "./connectionsModel.js";
+import { labelsOf, stateOf } from "./connectionsModel.js";
 import { useConnections } from "./useConnections.js";
 
 const TEXT = {
@@ -50,8 +50,8 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
   const [selected, setSelected] = useState<string | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [problem, setProblem] = useState<string | undefined>(undefined);
-  // What the last Test of each connection changed in its tool list, in this session only: the engine does not keep it.
-  const [changes, setChanges] = useState<Readonly<Record<string, ListingChange | undefined>>>({});
+  // What the engine said about the last save of each connection (a warning about a stored value), in this session only: the engine does not keep it.
+  const [warnings, setWarnings] = useState<Readonly<Record<string, readonly string[] | undefined>>>({});
   const [removing, setRemoving] = useState(false);
   // The record a command of this page just returned. It stands in for the list entry until the next load of the list
   // (`base` is the list it was made against), so the list, the form and the tick count agree at once.
@@ -172,7 +172,7 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
             bridge={bridge}
             connection={adding ? undefined : current}
             takenIds={connections.map((entry) => entry.id)}
-            change={adding || current === undefined ? undefined : changes[current.id]}
+            warnings={adding || current === undefined ? undefined : warnings[current.id]}
             workflowName={workflowName}
             now={now}
             problem={problem}
@@ -183,8 +183,8 @@ export function ConnectionsPage({ bridge, connection, setup, now: fixedNow }: Co
             }}
             onRemove={() => setRemoving(true)}
             onTicked={take}
-            onDone={(saved, change) => {
-              setChanges((all) => ({ ...all, [saved.id]: change }));
+            onDone={(saved, saveWarnings) => {
+              setWarnings((all) => ({ ...all, [saved.id]: saveWarnings }));
               // A save that ends after the user went to another connection must not pull them back.
               setSelected((now) => (now === undefined || now === "new" || now === saved.id ? saved.id : now));
               setRevisions((all) => ({ ...all, [saved.id]: (all[saved.id] ?? 0) + 1 }));

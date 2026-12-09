@@ -42,7 +42,9 @@ flow("adds, tests, ticks and removes a connection from Settings", async ({ page,
   expect(await list.getByRole("button", { name: /Postgres · staging/ }).textContent()).toContain("! not tested");
   await list.getByRole("button", { name: /Azure · prod/ }).click();
   await page.locator(".cx-failure .cx-plain").waitFor();
-  expect(await page.locator(".cx-failure .cx-plain").textContent()).toMatch(/^The server exited with code 1 before it answered\. It said: .*ECONNREFUSED/);
+  expect(await page.locator(".cx-failure .cx-plain").textContent()).toBe("The server exited with code 1 before it answered.");
+  expect(await page.locator(".cx-failure .cx-output").textContent()).toMatch(/ECONNREFUSED[\s\S]*\n/);
+  expect(await page.locator(".cx-state").textContent()).toContain("took 1.2 s");
   expect(await page.getByRole("button", { name: "Save", exact: true }).count()).toBe(0);
   await screenshot("777-connections-failed");
 
@@ -92,6 +94,10 @@ flow("adds, tests, ticks and removes a connection from Settings", async ({ page,
   await again.page.getByText("Saved in your keychain").waitFor();
   expect(await again.page.locator(".cx-state").textContent()).toContain("✓ ready");
   expect(await again.page.locator(".cx-tools-head").textContent()).toContain("0 of 2 ticked");
+  // What the last Test found is kept by the engine, so it shows again.
+  await again.page.getByText("1 new tool since the last test: vacuum. It is not ticked.").waitFor();
+  await again.page.getByText(/The ticked tool query is gone\./).waitFor();
+  expect(await again.page.locator(".cx-state").textContent()).toMatch(/took \d/);
 });
 
 // A restarted app signs with a new key, which the engine that kept running does not know, so this

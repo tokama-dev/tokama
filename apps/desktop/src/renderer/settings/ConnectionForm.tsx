@@ -15,7 +15,7 @@ import { Pill } from "../ui/Pill.js";
 import { Segmented } from "../ui/Segmented.js";
 import { StatusMark } from "../ui/status.js";
 import { ConnectionTools } from "./ConnectionTools.js";
-import { canSave, commandFields, connectionId, type FormFields, labelsOf, listingChange, type ListingChange, reachOf, secretNamesOf, secretNamesProblem, serverKey, stateOf, toolCount, withWarnings } from "./connectionsModel.js";
+import { canSave, commandFields, connectionId, type FormFields, labelsOf, reachOf, secretNamesOf, secretNamesProblem, serverKey, stateOf, testTook, toolCount } from "./connectionsModel.js";
 
 type Kind = "stdio" | "http";
 
@@ -66,6 +66,8 @@ const TEXT = {
   sample: "A sample connection: it shows how this screen looks. It cannot be changed or tested.",
   willNotStart: "Steps that use this connection will not start until a test passes.",
   notTested: "Test it to list its tools.",
+  serverSaid: "The server said:",
+  took: (took: string) => `took ${took}`,
   newTools: (names: readonly string[]) => (names.length === 1 ? `1 new tool since the last test: ${names[0]}. It is not ticked.` : `${names.length} new tools since the last test: ${names.join(", ")}. They are not ticked.`),
   gone: (name: string, steps: string) => `The ticked tool ${name} is gone. It is no longer ticked.${steps === "" ? "" : ` Steps that use this connection: ${steps}.`}`,
   testedAt: (at: number, now: number) => `tested ${sameDay(at, now) ? `today ${clock(at)}` : stamp(at, now)}`,
@@ -96,13 +98,13 @@ export interface ConnectionFormProps {
   readonly connection: Connection | undefined;
   /** Ids in use, so a new connection gets a free one. */
   readonly takenIds: readonly string[];
-  /** The listing change of the Test run in this session, for the line under the heading of the tools. */
-  readonly change: ListingChange | undefined;
+  /** What the engine said about the last save (a password in a URL kept as plain text), for the lines under the heading of the tools. This session only. */
+  readonly warnings: readonly string[] | undefined;
   /** Workflow names by ref, and the steps of this connection by name, for "Used by". */
   readonly workflowName: (ref: string) => string;
   readonly now: number;
   /** Save (and maybe Test) ended: the page takes the record, reads the list again, selects it and starts this form from the record. */
-  readonly onDone: (connection: Connection, change?: ListingChange | undefined) => void;
+  readonly onDone: (connection: Connection, warnings?: readonly string[] | undefined) => void;
   /** The ticks were saved: the page takes the record and reads the list again; the form keeps its draft. */
   readonly onTicked: (connection: Connection) => void;
   readonly onProblem: (message: string | undefined) => void;
@@ -111,7 +113,7 @@ export interface ConnectionFormProps {
   readonly onRemove: () => void;
 }
 
-export function ConnectionForm({ bridge, connection, takenIds, change, workflowName, now, onDone, onTicked, onProblem, problem, onCancel, onRemove }: ConnectionFormProps) {
+export function ConnectionForm({ bridge, connection, takenIds, warnings: saveWarnings, workflowName, now, onDone, onTicked, onProblem, problem, onCancel, onRemove }: ConnectionFormProps) {
   const ids = { name: useId(), reach: useId(), reachHint: useId(), nameHint: useId() };
   const sample = connection?.sample === true;
   const savedKind = connection?.transport.kind;
@@ -203,22 +205,20 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
           warnings = reply.data.warnings;
           saved = true;
         }
-        let listing: ListingChange | undefined;
         if (test && current !== undefined) {
           setBusy("test");
           const reply = await bridge.command({ type: "test_connection", connectionId: current.id });
           if (!reply.ok) {
-            if (saved) onDone(current, withWarnings(undefined, warnings));
+            if (saved) onDone(current, warnings);
             return onProblem(reply.error.message);
           }
-          listing = listingChange(current.tools, reply.data.connection.tools, reply.data.gone);
           current = reply.data.connection;
           saved = true;
         }
-        if (current !== undefined && saved) onDone(current, withWarnings(listing, warnings));
+        if (current !== undefined && saved) onDone(current, warnings);
       } catch (error) {
         // The record changed before the failure: the page must show it.
-        if (current !== undefined && saved) onDone(current, withWarnings(undefined, warnings));
+        if (current !== undefined && saved) onDone(current, warnings);
         throw error;
       }
     });
@@ -246,6 +246,10 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
 
   const state = connection === undefined ? undefined : stateOf(connection);
   const tested = connection?.tested;
+  // What the engine kept of the last Test that listed the tools: it stays after a restart.
+  const newTools = connection?.newTools ?? [];
+  const goneTools = connection?.goneTools ?? [];
+  const took = connection === undefined ? undefined : testTook(connection);
   const busyNow = busy !== undefined;
   const goneSteps = (connection?.usedBy ?? []).flatMap((use) => (use.steps.length === 0 ? [workflowName(use.workflowId)] : use.steps.map((step) => `${workflowName(use.workflowId)} › ${step}`))).join(", ");
 
@@ -275,7 +279,14 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
         {connection !== undefined && state !== undefined && (
           <p className="cx-state">
             <StatusMark status={state} word="visible" />
-            {tested !== undefined && <span className="cx-muted"> {TEXT.testedAt(tested.at, now)}{tested.ok ? ` · ${toolCount(connection.tools.length)}` : ""}</span>}
+            {tested !== undefined && (
+              <span className="cx-muted">
+                {" "}
+                {TEXT.testedAt(tested.at, now)}
+                {took === undefined ? "" : ` · ${TEXT.took(took)}`}
+                {tested.ok ? ` · ${toolCount(connection.tools.length)}` : ""}
+              </span>
+            )}
             {!sample && (
               <Button variant="link" disabled={busyNow || !canSave(form)} onClick={() => void run(true)}>
                 {busy === "save" ? TEXT.saving : busy === "test" ? TEXT.testing : fieldsDirty ? TEXT.saveAndTest : tested === undefined ? TEXT.test : TEXT.testAgain}
@@ -287,6 +298,14 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
         {tested?.ok === false && tested.reason !== undefined && (
           <div className="cx-failure">
             <p className="cx-plain">{tested.reason}</p>
+            {tested.output !== undefined && (
+              <>
+                <p className="cx-muted">{TEXT.serverSaid}</p>
+                <pre className="cx-output mono" aria-label={TEXT.serverSaid}>
+                  {tested.output}
+                </pre>
+              </>
+            )}
             <p className="cx-muted">{TEXT.willNotStart}</p>
           </div>
         )}
@@ -412,19 +431,19 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
         </label>
       </div>
 
-      {change !== undefined && (
+      {(newTools.length > 0 || goneTools.length > 0 || (saveWarnings ?? []).length > 0) && (
         <div className="cx-changes">
-          {change.added.length > 0 && (
+          {newTools.length > 0 && (
             <p className="cx-line">
-              <StatusMark status="warning" /> {TEXT.newTools(change.added)}
+              <StatusMark status="warning" /> {TEXT.newTools(newTools)}
             </p>
           )}
-          {change.gone.map((tool) => (
+          {goneTools.map((tool) => (
             <p key={tool} className="cx-line">
               <StatusMark status="warning" /> {TEXT.gone(tool, goneSteps)}
             </p>
           ))}
-          {(change.warnings ?? []).map((warning) => (
+          {(saveWarnings ?? []).map((warning) => (
             <p key={warning} className="cx-line">
               <StatusMark status="warning" /> {warning}
             </p>
@@ -432,7 +451,7 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
         </div>
       )}
       {connection !== undefined && (
-        <ConnectionTools tools={connection.tools} ticked={new Set(connection.ticked)} added={change?.added ?? []} disabled={sample || busyNow} onChange={(next) => void tick(next)} />
+        <ConnectionTools tools={connection.tools} ticked={new Set(connection.ticked)} added={newTools} disabled={sample || busyNow} onChange={(next) => void tick(next)} />
       )}
 
       {connection !== undefined && (

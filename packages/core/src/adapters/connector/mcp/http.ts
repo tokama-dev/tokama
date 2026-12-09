@@ -5,7 +5,7 @@ import { postJson, sendDelete, type RequestFailure, type RequestReply } from "..
 import type { ConnectorError } from "../../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../../kernel/result/index.js";
 import type { Secret } from "../../../kernel/secrets/index.js";
-import { fault, MAX_MESSAGE_BYTES, parseMessage, plain, waited, type Message } from "./protocol.js";
+import { fault, faultWithOutput, MAX_MESSAGE_BYTES, parseMessage, waited, type Message } from "./protocol.js";
 
 /** How long ending the session may take. */
 const END_SESSION_MS = 3_000;
@@ -114,7 +114,7 @@ export async function withHttp<T>(server: HttpServer, options: HttpOptions, work
       if (!messages.ok) return messages;
       const answer = messages.value.find((message) => message.id === id && message.method === undefined);
       if (answer === undefined) return err(fault("not_mcp", "The server did not answer the request."));
-      if (answer.error !== undefined) return err(fault("failed", `The server answered with an error: ${plain(answer.error.message ?? "no message", 300, secretValues)}`));
+      if (answer.error !== undefined) return err(faultWithOutput("failed", "The server answered with an error.", answer.error.message ?? "", secretValues));
       return ok(answer.result);
     },
     notify: async (method, params) => {

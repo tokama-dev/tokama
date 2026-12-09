@@ -6,7 +6,7 @@ import { systemClock, type Clock } from "../../kernel/clock/index.js";
 import type { Connector, ConnectorTarget } from "../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { Secret, scrubSecrets, type SecretRef, type SecretStore } from "../../kernel/secrets/index.js";
-import { CONNECTION_TYPE, ConnectionIdSchema, type Connection, type ConnectionTool, type ConnectionSummary } from "../../kernel/schemas/index.js";
+import { CONNECTION_TYPE, ConnectionIdSchema, MAX_TEST_OUTPUT, MAX_TEST_REASON, type Connection, type ConnectionTool, type ConnectionSummary } from "../../kernel/schemas/index.js";
 import { cutText, scrubTokens } from "../../kernel/text/index.js";
 import {
   CONNECTIONS_FILE,
@@ -99,6 +99,8 @@ async function secretState(options: ConnectionsOptions, id: string, name: string
 export async function viewOf(options: ConnectionsOptions, entry: ConnectionEntry): Promise<ConnectionView> {
   const keys = keysOf(entry);
   const states = await Promise.all(secretNamesOf(entry).map((name) => secretState(options, entry.id, name, keys.get(name) ?? "")));
+  // A new tool stops being new once the person ticks it.
+  const newTools = (entry.new_tools ?? []).filter((name) => !(entry.ticked ?? []).includes(name));
   const common: Omit<ConnectionView, "transport"> = {
     id: entry.id,
     name: entry.name,
@@ -107,7 +109,19 @@ export async function viewOf(options: ConnectionsOptions, entry: ConnectionEntry
     ...(entry.local_ai_only === true ? { localAiOnly: true as const } : {}),
     tools: (entry.tools ?? []).map((tool): ConnectionTool => ({ name: tool.name, description: tool.description ?? "", ...(tool.read_hint === true ? { readHint: true as const } : {}) })),
     ticked: [...(entry.ticked ?? [])],
-    ...(entry.tested === undefined ? {} : { tested: { at: entry.tested.at, ok: entry.tested.ok, ...(entry.tested.reason === undefined ? {} : { reason: entry.tested.reason }) } }),
+    ...(entry.tested === undefined
+      ? {}
+      : {
+          tested: {
+            at: entry.tested.at,
+            ok: entry.tested.ok,
+            ...(entry.tested.took_ms === undefined ? {} : { tookMs: entry.tested.took_ms }),
+            ...(entry.tested.reason === undefined ? {} : { reason: entry.tested.reason }),
+            ...(entry.tested.output === undefined ? {} : { output: entry.tested.output }),
+          },
+        }),
+    ...(newTools.length > 0 ? { newTools } : {}),
+    ...((entry.gone_tools ?? []).length > 0 ? { goneTools: [...(entry.gone_tools ?? [])] } : {}),
   };
   return entry.transport === "stdio"
     ? { ...common, transport: { kind: "stdio", command: entry.command, args: [...(entry.args ?? [])], env: { ...entry.env }, secretEnv: states } }
@@ -344,6 +358,8 @@ export async function editConnection(options: ConnectionsOptions, id: string, in
     ...(keepListing && current.tools !== undefined ? { tools: current.tools } : {}),
     ...(keepListing && current.ticked !== undefined && current.ticked.length > 0 ? { ticked: current.ticked } : {}),
     ...(keepListing && current.tested !== undefined ? { tested: current.tested } : {}),
+    ...(keepListing && current.new_tools !== undefined ? { new_tools: current.new_tools } : {}),
+    ...(keepListing && current.gone_tools !== undefined ? { gone_tools: current.gone_tools } : {}),
   });
   const written = await writeConnections(file.value.path, doc);
   if (!written.ok) {
@@ -433,18 +449,25 @@ export async function testConnection(options: TestOptions, id: string): Promise<
   const values = [...secrets.values()];
   const clock = options.clock ?? systemClock;
   let listing: readonly { name: string; description: string; readHint?: true }[] | undefined;
+  let output: string | undefined;
+  let tookMs: number | undefined;
   if (failure === undefined) {
     const target: ConnectorTarget =
       entry.transport === "stdio"
         ? { transport: "stdio", command: entry.command, args: entry.args ?? [], env: entry.env ?? {}, secrets: Object.fromEntries(secrets) }
         : { transport: "http", url: entry.url, secrets: Object.fromEntries(secrets) };
     const signal = AbortSignal.any([AbortSignal.timeout(options.timeoutMs ?? 25_000), ...(options.signal === undefined ? [] : [options.signal])]);
+    const started = clock.now();
     const listed = await options.connect(target).listTools(signal);
+    tookMs = Math.max(0, clock.now() - started);
     if (listed.ok) listing = listed.value;
-    else failure = listed.error.message;
+    else {
+      failure = listed.error.message;
+      output = listed.error.output;
+    }
   }
   // Server text is scrubbed here again, whatever the connector did: no secret value is stored or returned.
-  const clean = (text: string) => cutText(scrubTokens(scrubSecrets(text, values)), 600);
+  const clean = (text: string, max = MAX_TEST_REASON) => cutText(scrubTokens(scrubSecrets(text, values)), max);
   let tools: ConnectionTool[] | undefined;
   if (listing !== undefined) {
     const named = listing.map((tool) => tool.name);
@@ -466,16 +489,23 @@ export async function testConnection(options: TestOptions, id: string): Promise<
     let gone: string[] = [];
     let next: Record<string, unknown> = { ...(now as Record<string, unknown>) };
     if (tools !== undefined) {
-      const applied = applyListing(now.ticked ?? [], tools);
+      const applied = applyListing(now.ticked ?? [], tools, now.tools?.map((tool) => tool.name));
       gone = applied.gone;
       next = {
         ...next,
         tools: applied.tools.map((tool) => ({ name: tool.name, ...(tool.description === "" ? {} : { description: tool.description }), ...(tool.readHint === true ? { read_hint: true } : {}) })),
         ticked: applied.ticked.length > 0 ? applied.ticked : undefined,
-        tested: { at, ok: true },
+        new_tools: applied.added.length > 0 ? applied.added : undefined,
+        gone_tools: applied.gone.length > 0 ? applied.gone : undefined,
+        tested: { at, ok: true, ...(tookMs === undefined ? {} : { took_ms: tookMs }) },
       };
     } else {
-      next = { ...next, tested: { at, ok: false, reason: clean(failure ?? "The test failed.") } };
+      // A failed Test changes no listing, so what the last good one found stays.
+      const said = output === undefined ? "" : clean(output, MAX_TEST_OUTPUT).trim();
+      next = {
+        ...next,
+        tested: { at, ok: false, ...(tookMs === undefined ? {} : { took_ms: tookMs }), reason: clean(failure ?? "The test failed."), ...(said === "" ? {} : { output: said }) },
+      };
     }
     syncMap(doc, place.map, Object.fromEntries(Object.entries(next).filter(([, value]) => value !== undefined)));
     const written = await writeConnections(fresh.value.path, doc);

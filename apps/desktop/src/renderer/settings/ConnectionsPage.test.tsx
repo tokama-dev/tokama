@@ -62,8 +62,9 @@ const TOOLS = [
 ];
 const READY = connection({ id: "postgres-prod", name: "Postgres · Northwind prod", account: "read-only", tools: TOOLS, ticked: ["query"], tested: { at: AT, ok: true }, usedBy: [{ workflowId: "builtin/investigate-incident" as never, steps: ["Investigate"] }] });
 const UNTESTED = connection({ id: "tickets", name: "Tickets · Northwind", transport: { kind: "http", url: "https://mcp.example.com/tickets", secretHeaders: [] } });
-const REASON = "The server exited with code 1 before it answered. It said: Error: connect ECONNREFUSED 10.0.4.12:5432     at TCPConnectWrap <b>x</b>";
-const FAILED = connection({ id: "azure-prod", name: "Azure · prod", tested: { at: AT, ok: false, reason: REASON } });
+const REASON = "The server exited with code 1 before it answered.";
+const OUTPUT = "Error: connect ECONNREFUSED 10.0.4.12:5432\n    at TCPConnectWrap <b>x</b>";
+const FAILED = connection({ id: "azure-prod", name: "Azure · prod", tested: { at: AT, ok: false, tookMs: 1200, reason: REASON, output: OUTPUT } });
 
 const withWorkflows = { ...sampleSetup, workflows: [{ id: "builtin/investigate-incident", name: "Investigate incident" }] } as unknown as Setup;
 
@@ -187,19 +188,27 @@ describe("a tested connection", () => {
 });
 
 describe("a failed test", () => {
-  it("shows the engine's one reason whole, as text, and the line about steps", async () => {
+  it("shows the engine's one reason whole, the server's own output apart from it as text, how long it took, and the line about steps", async () => {
     await render(open({ list: [FAILED] }));
     expect($(".cx-state")?.textContent).toContain("✕ failed");
+    expect($(".cx-state")?.textContent).toContain("took 1.2 s");
     expect($(".cx-plain")?.textContent).toBe(REASON);
+    expect($(".cx-output")?.textContent).toBe(OUTPUT);
     expect($(".cx-failure b")).toBeNull();
     expect($(".cx-failure")?.textContent).toContain("Steps that use this connection will not start until a test passes.");
+  });
+
+  it("shows no output block when the server said nothing", async () => {
+    await render(open({ list: [connection({ id: "azure-prod", name: "Azure · prod", tested: { at: AT, ok: false, reason: REASON } })] }));
+    expect($(".cx-output")).toBeNull();
+    expect($(".cx-state")?.textContent).not.toContain("took");
   });
 });
 
 describe("Test again", () => {
   it("says what changed in the tool list: a new tool that is not ticked, and a ticked tool that is gone", async () => {
     const store = { list: [READY] };
-    const after = { ...READY, tools: [TOOLS[0]!, { name: "vacuum", description: "Reclaim storage of a table." }], ticked: ["query"] };
+    const after = { ...READY, tools: [TOOLS[0]!, { name: "vacuum", description: "Reclaim storage of a table." }], ticked: ["query"], newTools: ["vacuum"], goneTools: ["explain"] };
     const fake = open(store, (command) => {
       if (command["type"] !== "test_connection") return { ok: false, error: { code: "x", message: "x" } };
       store.list = [after as Connection];
@@ -211,6 +220,18 @@ describe("Test again", () => {
     const lines = $$(".cx-line").map((el) => el.textContent);
     expect(lines).toEqual(["! 1 new tool since the last test: vacuum. It is not ticked.", "! The ticked tool explain is gone. It is no longer ticked. Steps that use this connection: Investigate incident › Investigate."]);
     expect($$("tbody tr")[1]?.textContent).toContain("new");
+  });
+
+  it("shows what the engine kept of the last Test when the page opens, with no Test in this session", async () => {
+    const kept = { ...READY, tools: [TOOLS[0]!, { name: "vacuum", description: "Reclaim storage of a table." }], newTools: ["vacuum"], goneTools: ["explain"] } as Connection;
+    await render(open({ list: [kept] }));
+    expect($$(".cx-line").map((el) => el.textContent)).toEqual(["! 1 new tool since the last test: vacuum. It is not ticked.", "! The ticked tool explain is gone. It is no longer ticked. Steps that use this connection: Investigate incident › Investigate."]);
+    expect($$("tbody tr")[1]?.textContent).toContain("new");
+  });
+
+  it("shows how long the last passed Test took", async () => {
+    await render(open({ list: [{ ...READY, tested: { at: AT, ok: true, tookMs: 2400 } } as Connection] }));
+    expect($(".cx-state")?.textContent).toContain("tested today 14:30 · took 2.4 s · 3 tools");
   });
 });
 

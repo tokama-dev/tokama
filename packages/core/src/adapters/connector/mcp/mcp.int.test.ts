@@ -74,14 +74,14 @@ describe("mcp over stdio", () => {
   it("fails by how a server ends, and quotes what it printed that is not MCP", SLOW, async () => {
     const listed = await connect(stdio("banner-exit")).listTools(live());
     expect(listed).toMatchObject({ ok: false, error: { reason: "exited" } });
-    expect(!listed.ok && listed.error.message).toContain("Welcome to the orders server!");
+    expect(!listed.ok && listed.error.output).toContain("Welcome to the orders server!");
   });
 
   it("hides a secret that a server writes on many lines, wherever the edge of the kept tail falls", { timeout: 60_000 }, async () => {
     const key = "Zq7wPm3xKd9TrLb2VnYc5HsJ8aGf4EuO1iXe6Ny0";
     for (const pad of [0, 7, 13, 29, 41, 53, 64, 77, 95, 121]) {
       const listed = await connect(stdio("retry", { args: [FAKE, "retry", String(pad)], secrets: { API_KEY: new Secret(key) } })).listTools(live());
-      const message = !listed.ok ? listed.error.message : "";
+      const message = !listed.ok ? `${listed.error.message}\n${listed.error.output ?? ""}` : "";
       expect(message, `pad ${pad}`).toContain("code 1");
       for (let at = 0; at + 8 <= key.length; at++) expect(message.includes(key.slice(at, at + 8)), `pad ${pad}: ${key.slice(at, at + 8)}`).toBe(false);
     }
@@ -92,16 +92,17 @@ describe("mcp over stdio", () => {
     const listed = await connect(stdio("edge", { secrets: { API_KEY: new Secret(key) } })).listTools(live());
     expect(listed).toMatchObject({ ok: false, error: { reason: "exited" } });
     const message = !listed.ok ? listed.error.message : "";
+    const said = !listed.ok ? (listed.error.output ?? "") : "";
     expect(message).toContain("code 5");
-    expect(message).toContain("[secret]");
-    for (let at = 0; at + 8 <= key.length; at++) expect(message.includes(key.slice(at, at + 8)), key.slice(at, at + 8)).toBe(false);
+    expect(said).toContain("[secret]");
+    for (let at = 0; at + 8 <= key.length; at++) expect(`${message}\n${said}`.includes(key.slice(at, at + 8)), key.slice(at, at + 8)).toBe(false);
   });
 
   it("reports the exit code and a short note the server wrote", SLOW, async () => {
     const listed = await connect(stdio("exit")).listTools(live());
     expect(listed).toMatchObject({ ok: false, error: { reason: "exited" } });
-    expect(!listed.ok && listed.error.message).toContain("code 3");
-    expect(!listed.ok && listed.error.message).toContain("cannot reach the database");
+    expect(!listed.ok && listed.error.message).toBe("The server exited with code 3 before it answered.");
+    expect(!listed.ok && listed.error.output).toContain("cannot reach the database");
   });
 
   it("times out a server that never answers and ends its process group", SLOW, async () => {
@@ -214,9 +215,10 @@ describe("mcp over http", () => {
     });
     const listed = await http(url, { "X-Api-Key": new Secret(MARKER) }).listTools(live());
     expect(listed).toMatchObject({ ok: false, error: { reason: "failed" } });
-    const message = !listed.ok ? listed.error.message : "";
-    expect(message).toContain("Database orders-db is down");
-    expect(message).not.toContain(MARKER);
+    const said = !listed.ok ? (listed.error.output ?? "") : "";
+    expect(said).toContain("Database orders-db is down");
+    expect(said).not.toContain(MARKER);
+    expect(!listed.ok && listed.error.message).toBe("The server answered with an error.");
   });
 
   it("hides the bare token of a Bearer header secret that the server echoes without 'Bearer '", SLOW, async () => {
@@ -230,7 +232,7 @@ describe("mcp over http", () => {
     const listed = await http(url, { Authorization: new Secret(`Bearer ${token}`) }).listTools(live());
     expect(listed).toMatchObject({ ok: false, error: { reason: "failed" } });
     expect(JSON.stringify(listed)).not.toContain(token);
-    expect(!listed.ok && listed.error.message).toContain("upstream refused token");
+    expect(!listed.ok && listed.error.output).toContain("upstream refused token");
   });
 
   it("explains a redirect instead of calling it not MCP", SLOW, async () => {

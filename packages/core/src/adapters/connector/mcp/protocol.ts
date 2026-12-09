@@ -3,7 +3,7 @@
 import { z } from "zod";
 import type { ConnectorError, ConnectorReason, ToolInfo } from "../../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../../kernel/result/index.js";
-import { MAX_CONNECTION_TOOLS, MAX_TOOL_DESCRIPTION, ToolNameSchema } from "../../../kernel/schemas/index.js";
+import { MAX_CONNECTION_TOOLS, MAX_TEST_OUTPUT, MAX_TOOL_DESCRIPTION, ToolNameSchema } from "../../../kernel/schemas/index.js";
 import { scrubSecrets, type Secret } from "../../../kernel/secrets/index.js";
 import { cutText, scrubTokens } from "../../../kernel/text/index.js";
 
@@ -27,6 +27,24 @@ export function plain(text: string, max: number, secrets: readonly Secret[]): st
   // Exact values first, then the shapes of tokens (a server may echo only a part of a header value).
   return cutText(scrubTokens(scrubSecrets(text, secrets)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim(), max);
 }
+
+/** What a server said, as plain text that keeps its line breaks: other control characters become spaces, runs of blank lines shrink to one, then it is cut. Secrets are hidden before the cut. */
+export function plainLines(text: string, max: number, secrets: readonly Secret[]): string {
+  const cleaned = scrubTokens(scrubSecrets(text, secrets))
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => (char === "\n" ? char : " "))
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
+  return cutText(cleaned.trim(), max);
+}
+
+/** A failure with the server's own words kept apart from the sentence about it. */
+export const faultWithOutput = (reason: ConnectorReason, message: string, said: string, secrets: readonly Secret[]): ConnectorError => {
+  const output = plainLines(said, MAX_TEST_OUTPUT, secrets);
+  return { ...fault(reason, message), ...(output === "" ? {} : { output }) };
+};
 
 const message =z.looseObject({ jsonrpc: z.literal("2.0"), id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), result: z.unknown().optional(), error: z.looseObject({ message: z.string().optional() }).optional() });
 export type Message = z.output<typeof message>;
