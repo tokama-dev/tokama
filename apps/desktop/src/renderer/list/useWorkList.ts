@@ -8,7 +8,7 @@
 import type { ItemRecord } from "@tokama/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
-import { bucketOf, type GroupKey } from "../model.js";
+import { bucketOf, type GroupKey, listDay } from "../model.js";
 
 /** Rows per page. */
 export const PAGE_SIZE = 50;
@@ -60,7 +60,7 @@ const keyOf = (request: ListRequest) => JSON.stringify([request.group, request.s
 /** The groups a finished item belongs to. */
 const groupsOfFinished = (item: ItemRecord): GroupKey[] => {
   const bucket = bucketOf(item);
-  return bucket === "done" || bucket === "failed" ? [bucket] : bucket === "stopped" ? ["stopped", "on_disk"] : [];
+  return bucket === "done" || bucket === "failed" ? [bucket] : bucket === "stopped" ? (item.onDisk !== undefined ? ["stopped", "on_disk"] : ["stopped"]) : [];
 };
 
 /** An item that finished, held until a reply to a request sent after it came has brought it into each of its groups. */
@@ -73,6 +73,8 @@ interface Settling {
 
 const inScope = (item: ItemRecord, request: ListRequest): boolean =>
   (request.q ?? "") === "" &&
+  (request.since === undefined || listDay(item) >= request.since) &&
+  (request.endedAfter === undefined || (item.outcome?.at ?? -1) >= request.endedAfter) &&
   (request.repo === undefined || (item.repoIds as readonly string[]).includes(request.repo)) &&
   (request.noRepo !== true || item.repoIds.length === 0) &&
   (request.workflow === undefined || item.workflowId === request.workflow);
@@ -212,11 +214,12 @@ export function useWorkList(bridge: TokamaBridge, connected: boolean, requests: 
       const bucket = bucketOf(item);
       // A finished item is shown in its groups from now on, before their pages come: no blank frame between the two.
       const waiting = new Set(groupsOfFinished(item).filter((group) => current.current.has(group)));
+      const after = sent.current;
       setSettling((held) => {
         if (waiting.size === 0 && !held.has(item.id)) return held;
         const next = new Map(held);
         if (waiting.size === 0) next.delete(item.id);
-        else next.set(item.id, { item, waiting, after: sent.current });
+        else next.set(item.id, { item, waiting, after });
         return next;
       });
       // A stopped item that stops now is in no on_disk page yet: that group loads again for it too.
@@ -237,7 +240,9 @@ export function useWorkList(bridge: TokamaBridge, connected: boolean, requests: 
       const listed = new Set(page.items.map((item) => item.id));
       const coming = [...settling.values()].flatMap((entry) => (entry.waiting.has(request.group) && !listed.has(entry.item.id) && inScope(entry.item, request) ? [entry.item] : []));
       if (coming.length === 0) return [request.group, page];
-      return [request.group, { ...page, items: [...coming, ...page.items], total: page.total + coming.length }];
+      const days = new Map(page.days);
+      for (const item of coming) days.set(listDay(item), (days.get(listDay(item)) ?? 0) + 1);
+      return [request.group, { ...page, items: [...coming, ...page.items], total: page.total + coming.length, days }];
     }),
   );
   return {

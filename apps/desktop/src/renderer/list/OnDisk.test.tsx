@@ -54,6 +54,16 @@ const summary = () => $(".summary")?.textContent;
 const GROUP = "Stopped · still on disk";
 
 describe("the group of stopped items still on disk", () => {
+  it("does not hold a stopped item with nothing on disk until the list answers, and holds one with files", async () => {
+    const fake = await mount(fakeBridge(CONNECTED, { boardItems: [...items, RECENT] }));
+    const onDiskTitles = () => rows().map((row) => row.querySelector(".pl-title")?.textContent);
+    await fake.pushItem({ ...ITEMS.working, state: "stopped" } as ItemRecord);
+    expect(onDiskTitles()).toEqual([RECENT.title]);
+    const another = { ...kept(3, "Rework the retry loop", 10 * 60_000) };
+    await fake.pushItem({ ...another, state: "stopped" } as ItemRecord);
+    expect(onDiskTitles()).toEqual([another.title, RECENT.title]);
+  });
+
   it("is the last group of the Active tab: every such item whatever its age, newest first, and the range does not apply", async () => {
     await mount(fakeBridge(CONNECTED, { boardItems: [...items, RECENT, OLD] }));
     expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
