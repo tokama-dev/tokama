@@ -2602,7 +2602,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       who === undefined || allowed
         ? ""
         : deps.localOnly === true
-          ? ` Local-only mode is on, so check output does not go to ${who.name}, a cloud agent.`
+          ? ` Local AI only is on, so check output does not go to ${who.name}, a cloud agent.`
           : ` ${who.name} runs on a cloud agent whose data rule doesn't send check output.`;
     const text = `Setup failed, so the checks did not run. Run them again? ${commandFailure(setup)}${why}`;
     append(ctx.item.id, [decision("run_failure", stepId, choices, text, { setupFailed: setupFailureOf(setup, "checks", notRun) })]);

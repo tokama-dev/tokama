@@ -90,7 +90,7 @@ describe("Also read", () => {
     expect($$('[role="option"]').map((el) => el.querySelector(".ellipsis")?.textContent)).toEqual(["payments-api", "inventory-service", "billing-web", "ledger-core", "old-reports"]);
     expect($(".np-popup-foot")?.textContent).toBe("The main repo, orders-api, is not in this list.");
     const why = (name: string) => option(name).querySelector(".np-why")?.textContent;
-    expect(why("ledger-core")).toBe("refused: Local-only repo. Architect runs on Claude Code, so its code cannot be sent.");
+    expect(why("ledger-core")).toBe("refused: Repo set to Local AI only. Architect runs on Claude Code, so its code cannot be sent.");
     expect(why("old-reports")).toBe("warning: Folder not found: ~/src/old-reports. Fix in Settings › Repos");
     expect(option("ledger-core").getAttribute("aria-disabled")).toBe("true");
     // A repo that cannot be picked stays unpicked when clicked.
@@ -192,7 +192,7 @@ describe("Also read", () => {
     const { command, render } = await mount(setupWith());
     await choose("payments-api");
     await render(setupWith({ repos: repos.map((repo) => (repo.id === "payments-api" ? { ...repo, localOnly: true } : repo)) }));
-    expect($$(".np-read")[1]?.textContent).toContain("✕refused Local-only: its code may not go to Claude Code");
+    expect($$(".np-read")[1]?.textContent).toContain("✕refused Local AI only: its code may not go to Claude Code");
     expect($(".np-way")?.textContent).toBe("Architect runs on Claude Code, in the cloud. Remove payments-api, or give Ask an agent that runs on this computer.");
     await click($(".np-remove-start"));
     expect(command).toHaveBeenCalledWith({ type: "start_item", workflowId: "builtin/ask", repoIds: ["orders-api"], text: QUESTION });

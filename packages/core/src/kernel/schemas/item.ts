@@ -16,7 +16,7 @@ export const ItemStateSchema = z.enum(["queued", "running", "needs_you", "done",
 export const DataRuleSchema = z.enum(["none", "summary-after-approval", "repo-and-diff", "results"]);
 /** What ends a step: its agent finishing, its checks passing, a reviewer's approval or yours. */
 export const DoneWhenSchema = z.enum(["agent finishes", "checks pass", "reviewer approves", "you approve"]);
-/** The card's privacy label: "local only" when no step may send anything out. */
+/** The card's privacy label: "local_only" (shown as "no cloud AI") when no step may send anything to a cloud AI. */
 export const PrivacySchema = z.enum(["local_only", "local_and_cloud"]);
 
 /** Why the engine asks the engineer. */

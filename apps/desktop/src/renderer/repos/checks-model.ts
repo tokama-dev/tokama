@@ -61,8 +61,8 @@ export function sendsOf(summary: Pick<HelperSummary, "sends">): string {
   return labels.length === 1 ? labels[0]! : `${labels.slice(0, -1).join(", ")} and ${labels.at(-1)}`;
 }
 
-/** The engine's words for "local-only mode is on"; the dialog gives that case its own line. */
-export const LOCAL_ONLY_PREFIX = "Local-only mode";
+/** The engine's words for "Local AI only is on"; the dialog gives that case its own line. */
+export const LOCAL_ONLY_PREFIX = "Local AI only";
 
 /** The engine's words for "no AI tool is ready"; the dialog gives that case its own line. */
 const NO_TOOL_PREFIX = "No AI tool ready";

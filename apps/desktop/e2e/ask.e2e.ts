@@ -230,7 +230,7 @@ flow("Ask across several repos: Also read in New work, its row and Reads block, 
   // The list: a repo that stays on this computer and one whose folder is gone stay in it, with the reason.
   await trigger("Also read").click();
   expect(await page.locator(".np-popup-head").textContent()).toContain("Also read · up to 2");
-  expect(await option("ledger").locator(".np-why").innerText()).toContain("Local-only repo. Analyst runs on Claude Code, so its code cannot be sent.");
+  expect(await option("ledger").locator(".np-why").innerText()).toContain("Repo set to Local AI only. Analyst runs on Claude Code, so its code cannot be sent.");
   expect(await option("archive-api").locator(".np-why").innerText()).toContain("Folder not found: ~/code/archive-api.");
   expect(await option("archive-api").getByRole("button", { name: "Fix in Settings › Repos" }).count()).toBe(1);
   // A click on it picks nothing (forced: the option is aria-disabled).

@@ -158,7 +158,7 @@ describe("the facts of a done item", () => {
 
   it("lists a step that never ran nowhere in what was sent out, and says nothing left only when no step that ran may send", () => {
     const neverRan = { ...review, state: "pending", attempts: undefined };
-    expect(rowsOf(item([{ ...plan, data: "none" }, build, checks, neverRan], { state: "failed", outcome: undefined })).at(-1)).toEqual(["sent", "", "Nothing: local only", ""]);
+    expect(rowsOf(item([{ ...plan, data: "none" }, build, checks, neverRan], { state: "failed", outcome: undefined })).at(-1)).toEqual(["sent", "", "Nothing: no cloud AI", ""]);
     expect(rowsOf(item([plan, build, checks, neverRan], { state: "failed", outcome: undefined })).at(-1)).toEqual(["sent", "↗", `Code and diffs to Claude Code${NOT_COUNTED}`, ""]);
   });
 
@@ -192,7 +192,7 @@ describe("the facts of a done item", () => {
       const localRan = { ...build, attempts: [attempt({ ran: ran({ commands: 40, read: 9 }) })] };
       expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran() })] }, localRan])).text).toBe("Code and diffs to Claude Code");
       expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran() })] }])).text).toBe("Code and diffs to Claude Code");
-      expect(sentOf(item([{ ...plan, data: "none", attempts: [attempt({ ran: ran({ commands: 3 }) })] }, build])).text).toBe("Nothing: local only");
+      expect(sentOf(item([{ ...plan, data: "none", attempts: [attempt({ ran: ran({ commands: 3 }) })] }, build])).text).toBe("Nothing: no cloud AI");
     });
 
     it("says how many ended attempts were not counted, and that a record from before the counts has no files read", () => {
@@ -202,7 +202,7 @@ describe("the facts of a done item", () => {
       expect(sentOf(item([{ ...plan, attempts: [attempt({ result: "failed" })] }], { state: "failed", outcome: undefined })).text).toBe(`Code and diffs to Claude Code${NOT_COUNTED}`);
       expect(sentOf(item([{ ...plan, attempts: [attempt({ ran: ran() })] }])).text).toBe("Code and diffs to Claude Code");
       // A local step has no such note.
-      expect(sentOf(item([{ ...build, attempts: [attempt({ result: "failed" })] }])).text).toBe("Nothing: local only");
+      expect(sentOf(item([{ ...build, attempts: [attempt({ result: "failed" })] }])).text).toBe("Nothing: no cloud AI");
     });
 
     it("says an attempt with no count beside attempts that ran nothing, so the zero does not hide it", () => {
@@ -217,7 +217,7 @@ describe("the facts of a done item", () => {
       // The agent is a cloud one today, but the step ran on a local model: nothing was sent, whatever it fetched.
       const ranLocal = { ...plan, attempts: [attempt({ launch: launch("ollama"), ran: ran({ commands: 40, outsideCommands: 2 }) })] };
       const local = sentOf(item([ranLocal]));
-      expect(local.text).toBe("Nothing: local only");
+      expect(local.text).toBe("Nothing: no cloud AI");
       expect(local.points).toBeUndefined();
       // The agent is local today, but the step ran on Codex CLI: it sent, and the row names that tool.
       const ranCloud = { ...build, data: "repo-and-diff", attempts: [attempt({ launch: launch("codex-cli"), ran: ran({ commands: 3 }) })] };
@@ -249,12 +249,12 @@ describe("the facts of a done item", () => {
 
   it("lists no local agent, whatever its data rule allows: it ran on this machine", () => {
     const local = { ...build, data: "repo-and-diff" };
-    expect(rowsOf(item([{ ...plan, data: "none" }, local])).at(-1)).toEqual(["sent", "", "Nothing: local only", ""]);
+    expect(rowsOf(item([{ ...plan, data: "none" }, local])).at(-1)).toEqual(["sent", "", "Nothing: no cloud AI", ""]);
   });
 
   it("does not list a cloud step that stopped at its approval question, and adds the branch Open PR pushed", () => {
     const asked = { name: "Propose a fix", stage: "review", state: "stopped", agentId: "reviewer", data: "summary-after-approval", doneWhen: "you approve" };
-    expect(rowsOf(item([{ ...plan, data: "none" }, asked], { state: "stopped", outcome: undefined })).at(-1)).toEqual(["sent", "", "Nothing: local only", ""]);
+    expect(rowsOf(item([{ ...plan, data: "none" }, asked], { state: "stopped", outcome: undefined })).at(-1)).toEqual(["sent", "", "Nothing: no cloud AI", ""]);
     const pushed = item([{ ...plan, data: "none" }, build], { finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api", pullRequest: { url: "https://github.com/northwind/orders-api/pull/1" } } });
     expect(rowsOf(pushed).at(-1)).toEqual(["sent", "↗", "The branch to github.com/northwind/orders-api", ""]);
   });
@@ -723,7 +723,7 @@ describe("an Ask item that read several repos", () => {
 
   it("says nothing per repo when nothing left the machine", () => {
     const local = ask({ steps: [{ ...answer, agentId: "local-builder", data: "none" }] });
-    expect(rows(local).sent).toMatchObject({ text: "Nothing: local only" });
+    expect(rows(local).sent).toMatchObject({ text: "Nothing: no cloud AI" });
     expect(rows(local).sent?.repoLines).toBeUndefined();
   });
 
@@ -858,7 +858,7 @@ describe("Repo MCP servers not started", () => {
   it("has no note on a local step, which starts no MCP server and says nothing was sent", () => {
     const local = { ...build, attempts: [attempt({ repoServersSkipped: [left("sql")] })] };
     const row = resultView(item([local]), setup).rows.find((entry) => entry.key === "sent")!;
-    expect(row.text).toBe("Nothing: local only");
+    expect(row.text).toBe("Nothing: no cloud AI");
     expect(row.notes).toBeUndefined();
   });
 

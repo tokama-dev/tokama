@@ -68,6 +68,8 @@ describe("PrivacyPage", () => {
     for (const heading of $$(".pv-group-title")) expect(heading.querySelector("svg")).not.toBeNull();
     expect($$(".pv-name").map((el) => el.textContent)).toEqual(GROUPS.flatMap((group) => group.rows.map((row) => row.name)));
     expect($$(".pv-never li").map((el) => el.textContent)).toHaveLength(5);
+    expect($(".pv-local-title")?.textContent).toBe("Local AI only");
+    expect($(".pv-local-text")?.textContent).toBe("Your code and results go only to AI models on this machine. Git, GitHub and other services you connect still work.");
     expect($(".pv-local")?.textContent).toContain("Cannot be turned on in this version: no local AI can run steps yet.");
   });
 
@@ -88,7 +90,7 @@ describe("PrivacyPage", () => {
     const page = render();
     await page.show();
     expect($$(".pv-host").map((el) => el.textContent)).toEqual(expect.arrayContaining(["updates.tokama.dev", "api.tokama.dev", "github.com"]));
-    expect(container.textContent).not.toMatch(/\bon (a|your) Mac\b|this Mac\b|this machine\b/);
+    expect(container.textContent).not.toMatch(/\bon (a|your) Mac\b|this Mac\b/);
     expect(container.textContent).toContain("workflow");
     expect(container.querySelector("img, svg image")).toBeNull();
   });

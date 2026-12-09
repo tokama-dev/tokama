@@ -47,7 +47,7 @@ const TEXT = {
   aiOff: "AI suggestions are off",
   openGeneral: "Settings › General",
   helpLabel: "About Suggest with AI",
-  localOnly: "Off in local-only mode.",
+  localOnly: "Off in Local AI only.",
   nothingSent: "Nothing is sent.",
   notAvailable: "Suggest with AI is not available.",
   tryAgain: "Try again",

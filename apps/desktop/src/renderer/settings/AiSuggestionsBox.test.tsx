@@ -119,7 +119,7 @@ describe("the AI suggestions box", () => {
 
   it("says Off in Local AI only, with a link to Settings > Privacy, when local-only mode took the pick away", async () => {
     const onOpenPrivacy = vi.fn();
-    await mount(() => result({ pick: undefined, helpers: [{ ...HELPER, available: false, problem: "Local-only mode is on. AI suggestions need a cloud AI tool.", agent: undefined }] }), { onOpenPrivacy });
+    await mount(() => result({ pick: undefined, helpers: [{ ...HELPER, available: false, problem: "Local AI only is on. AI suggestions need a cloud AI tool.", agent: undefined }] }), { onOpenPrivacy });
     expect($(".ai-sug-runs")?.textContent).toBe("Runs on Off in Local AI only · needs a cloud AI tool · Settings › Privacy");
     await click(container.querySelector(".ai-sug-runs button"));
     expect(onOpenPrivacy).toHaveBeenCalled();

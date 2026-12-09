@@ -21,8 +21,8 @@ export const AI_SUGGESTIONS_TEXT = {
   failed: "Could not save that.",
 } as const;
 
-/** The engine's words for a pick that is missing because local-only mode is on. */
-const LOCAL_ONLY_PREFIX = "Local-only mode";
+/** The engine's words for a pick that is missing because Local AI only is on. */
+const LOCAL_ONLY_PREFIX = "Local AI only";
 
 export interface AiSuggestionsBoxProps {
   readonly bridge: TokamaBridge;

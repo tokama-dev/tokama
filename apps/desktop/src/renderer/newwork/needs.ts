@@ -228,7 +228,7 @@ const folderOf = (repo: Pick<RepoSummary, "id" | "path">): string => repo.path ?
 export function unreadable(repo: RepoSummary, reader: Reader | undefined): Blocked | undefined {
   if (repo.folder === "missing") return { kind: "missing", mark: markOf("warning"), note: `Folder not found: ${folderOf(repo)}.`, settings: true };
   if (repo.localOnly === true && reader?.cloud === true) {
-    return { kind: "local_only", mark: markOf("failed", "refused"), note: `Local-only repo. ${reader.name} runs on ${reader.backend}, so its code cannot be sent.` };
+    return { kind: "local_only", mark: markOf("failed", "refused"), note: `Repo set to Local AI only. ${reader.name} runs on ${reader.backend}, so its code cannot be sent.` };
   }
   return undefined;
 }
@@ -285,7 +285,7 @@ export function readFacts(repos: readonly RepoSummary[], mainId: string | undefi
     const repo = repos.find((candidate) => candidate.id === id);
     const part = index === 0 ? "main repo" : "also read";
     const found = repo === undefined ? { kind: "gone" as const, mark: markOf("warning"), note: "No longer set up." } : unreadable(repo, reader);
-    const text = found === undefined ? undefined : found.kind === "local_only" ? `Local-only: its code may not go to ${reader?.backend ?? "a cloud agent"}` : found.note;
+    const text = found === undefined ? undefined : found.kind === "local_only" ? `Local AI only: its code may not go to ${reader?.backend ?? "a cloud agent"}` : found.note;
     const problem = found === undefined || text === undefined ? undefined : { kind: found.kind, mark: found.mark, text, ...("settings" in found && found.settings === true && { settings: true as const }) };
     return { id, part, sent, ...(problem !== undefined && { problem }) };
   });

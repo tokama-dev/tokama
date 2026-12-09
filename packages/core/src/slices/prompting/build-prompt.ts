@@ -250,7 +250,7 @@ function build(input: PromptInput): BuiltPrompt {
   if (notEarlier !== undefined) refuse("sees-not-earlier", `${name} sees ${JSON.stringify(notEarlier)}, which is not an earlier step of the workflow.`);
 
   const cloud = runsInCloud(agent.cliId);
-  if (cloud && input.localOnly === true) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and this run is local only.`);
+  if (cloud && input.localOnly === true) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and this run is Local AI only.`);
   const kept = input.workspace?.find((repo) => repo.localOnly === true);
   if (cloud && kept !== undefined) refuse("local-only", `${name} runs on ${JSON.stringify(agent.id)}, a cloud agent, and the code of ${kept.id} stays on this machine.`);
   const workspace = input.workspace === undefined ? undefined : workspaceText(input.workspace);
