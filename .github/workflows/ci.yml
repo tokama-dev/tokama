@@ -151,7 +151,19 @@ jobs:
           TOKAMA_REAL_BWRAP: ${{ runner.os == 'Linux' && '1' || '' }}
           TOKAMA_REAL_SECRET_SERVICE: ${{ runner.os == 'Linux' && '1' || '' }}
           TOKAMA_REAL_CODEX: ${{ steps.codex.outputs.path }}
-        run: pnpm test:all
+        run: pnpm test:all --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/vitest-report.json"
+      # The 15 slowest test files of that run, so a doubling of the run time names its file.
+      - if: always() && needs.plan.outputs.docs_only != 'true'
+        name: Slowest test files
+        run: |
+          node -e '
+            const fs = require("fs");
+            const file = process.env.RUNNER_TEMP + "/vitest-report.json";
+            if (!fs.existsSync(file)) { console.log("no report"); process.exit(0); }
+            const files = JSON.parse(fs.readFileSync(file, "utf8")).testResults.map((r) => ({ name: r.name.replace(process.cwd() + "/", ""), seconds: (r.endTime - r.startTime) / 1000 }));
+            files.sort((a, b) => b.seconds - a.seconds);
+            for (const f of files.slice(0, 15)) console.log(f.seconds.toFixed(1).padStart(8) + " s  " + f.name);
+          '
       # The run on the real tree: on pull requests only when the plan job saw a change that can
       # break it; always on push to main, the nightly run and manual runs. test:all already runs
       # the removal test's fixture cases.

@@ -9,7 +9,7 @@ import { flagsOf, readHits } from "./flags.js";
 import { KIND_MARKERS, repoKinds, touchesOf, type RepoKind } from "./sensitive.js";
 
 /** What reads the flags besides the file list. */
-type FlagGit = Pick<Git, "revParse" | "diffPatch" | "catBlob">;
+type FlagGit = Pick<Git, "lsRoot" | "diffPatch" | "catBlob">;
 
 /** What the engine knows of the item that the change itself does not tell. */
 export interface ChangeContext {
@@ -19,14 +19,15 @@ export interface ChangeContext {
   readonly log?: ((text: string) => void) | undefined;
 }
 
-/** The root files of `base` that name the kind of repo, as far as it has them. */
-async function markersIn(git: Pick<Git, "revParse">, dir: string, base: string): Promise<string[]> {
-  const names = Object.values(KIND_MARKERS).flat();
-  const found = await Promise.all(names.map(async (name) => ((await git.revParse(dir, `${base}:${name}`)).ok ? name : undefined)));
-  return found.filter((name) => name !== undefined);
+/** The root entries of `base` that name the kind of repo, as far as it has them: one listing of the root, not one question per name. A tree that cannot be listed has none. */
+async function markersIn(git: Pick<Git, "lsRoot">, dir: string, base: string): Promise<string[]> {
+  const root = await git.lsRoot(dir, base);
+  if (!root.ok) return [];
+  const present = new Set(root.value);
+  return Object.values(KIND_MARKERS).flat().filter((name) => present.has(name));
 }
 
-async function kindsOf(git: Pick<Git, "revParse">, dir: string, base: string, entries: readonly DiffEntry[]): Promise<ReadonlySet<RepoKind>> {
+async function kindsOf(git: Pick<Git, "lsRoot">, dir: string, base: string, entries: readonly DiffEntry[]): Promise<ReadonlySet<RepoKind>> {
   return repoKinds(await markersIn(git, dir, base), entries.map((entry) => entry.path));
 }
 

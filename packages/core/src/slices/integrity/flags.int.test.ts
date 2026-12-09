@@ -105,6 +105,43 @@ describe("flags of a real change", () => {
     expect(change.flags).toEqual([{ kind: "tests_edited", count: 1, paths: ["src/sum.test.ts"], more: 0 }]);
   });
 
+  // `prisma/schema.prisma` counts as a migration only in a repo of the node kind, which only a root entry named `package.json` gives.
+  it.each([
+    ["a marker at the root", { "package.json": "{}\n" }, true],
+    ["no marker", { "readme.md": "x\n" }, false],
+    ["a marker only in a subfolder", { "web/package.json": "{}\n" }, false],
+    ["a folder named like a marker, as a question about the name has always answered", { "package.json/inner.txt": "x\n" }, true],
+    ["a marker with a name that needs quoting beside it", { "package.json": "{}\n", "Café\nlines.txt": "x\n" }, true],
+  ] as const)("reads the kind of repo from the root of the base: %s", SLOW, async (_name, files, node) => {
+    const other = join(root, "kinds-api");
+    mkdirSync(other);
+    await plain(other, "init", "-q", "-b", "main");
+    await plain(other, "config", "user.name", "Test");
+    await plain(other, "config", "user.email", "test@example.com");
+    for (const [path, content] of Object.entries(files)) write(join(other, path), content);
+    await plain(other, "add", "-A");
+    await plain(other, "commit", "-q", "-m", "seed");
+    const from = await plain(other, "rev-parse", "HEAD");
+    write(join(other, "prisma/schema.prisma"), "model A {}\n");
+    value(await git.addAll(other));
+    const tree = value(await git.writeTree(other));
+    const summary = await summarizeChange(git, other, from, value(await git.diffFiles(other, from, tree)), tree);
+    expect(summary.touches?.some((touch) => touch.kind === "migrations") ?? false).toBe(node);
+  });
+
+  it("reads the kind of repo through the view of diffTreeChecked, the way the card does", SLOW, async () => {
+    write(join(repo, "prisma/schema.prisma"), "model A {}\n");
+    const tree = await stagedTree();
+    const checked = value(
+      await git.diffTreeChecked(repo, base, tree, async (view) => {
+        const entries = value(await view.diffFiles(repo, base, tree));
+        return summarizeChange(view, repo, base, entries, tree);
+      }),
+    );
+    expect(checked.forged).toEqual([]);
+    expect(checked.read?.touches).toContainEqual({ kind: "migrations", files: 1 });
+  });
+
   it("is an empty list for a change with nothing to flag", SLOW, async () => {
     write(join(repo, "src/total.ts"), "export const total = 3;\n");
     const tree = await stagedTree();

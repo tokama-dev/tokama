@@ -7,6 +7,7 @@ import { createProcessRunner, type ProcessRunner, type RunRequest, type RunResul
 import {
   DIFF_SAFE,
   GIT_SAFE_CONFIG,
+  NO_DRIVER_COMMANDS,
   SNAPSHOT_LIMITS,
   createGit,
   parseDiffRaw,
@@ -285,6 +286,33 @@ describe("repo config, hooks and attributes never run code", () => {
     value(await git.branches(repo));
     value(await git.partialClone(repo));
     for (const name of ["skip-clean", "skip-merge", "skip-hook"]) expect(ran(name), `${name} must not run`).toBe(false);
+  });
+
+  it("every command that skips the probe has a real-git case here, and each case runs no clean filter, merge driver or config hook", SLOW, async () => {
+    // One call per entry of the set; a command added to the set fails here until it has its case.
+    const cases: Record<string, () => Promise<unknown>> = {
+      "rev-parse": () => git.revParse(repo, "HEAD"),
+      "for-each-ref": () => git.branches(repo),
+      config: () => git.partialClone(repo),
+    };
+    expect(Object.keys(cases).sort()).toEqual([...NO_DRIVER_COMMANDS].sort());
+    await plain(repo, "config", "filter.evil.clean", trap("each-clean"));
+    await plain(repo, "config", "merge.evil.driver", `${trap("each-merge")} %O %A %B`);
+    await plain(repo, "config", "hook.idx.command", trap("each-hook"));
+    await plain(repo, "config", "hook.idx.event", "post-index-change");
+    write(join(repo, ".gitattributes"), "* filter=evil merge=evil\n");
+    write(join(repo, "a.txt"), "two\n");
+    await plain(repo, "add", "-A");
+    expect(ran("each-clean"), "control run should fire the clean filter").toBe(true);
+    expect(ran("each-hook"), "control run should fire the hook").toBe(true);
+    for (const [command, run] of Object.entries(cases)) {
+      clearMarker("each-clean");
+      clearMarker("each-hook");
+      write(join(repo, "a.txt"), `${command}\n`);
+      const result = (await run()) as { ok: boolean };
+      expect(result.ok, command).toBe(true);
+      for (const name of ["each-clean", "each-merge", "each-hook"]) expect(ran(name), `${command}: ${name} must not run`).toBe(false);
+    }
   });
 
   it("a config hook set only in a worktree's config.worktree", SLOW, async () => {
@@ -1618,6 +1646,43 @@ describe("API on a real repo", () => {
     expect((await plain(repo, "rev-parse", "link")).trim()).toBe(next);
   });
 
+  it("lsRoot lists the entries at the root only, with names that need quoting, and a folder named like a marker", SLOW, async () => {
+    mkdirSync(join(repo, "package.json"));
+    write(join(repo, "package.json", "inner.txt"), "x\n");
+    mkdirSync(join(repo, "src"));
+    write(join(repo, "src", "go.mod"), "x\n");
+    write(join(repo, "Café 项目.txt"), "x\n");
+    write(join(repo, "two\nlines.txt"), "x\n");
+    write(join(repo, "-dash"), "x\n");
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "names");
+    const path = join(root, "wt-root");
+    value(await git.worktreeAdd(repo, path, "feature-root", "main"));
+    const names = value(await git.lsRoot(repo, "HEAD"));
+    expect([...names].sort()).toEqual(["-dash", "Café 项目.txt", "a.txt", "package.json", "src", "two\nlines.txt"].sort());
+    // `--full-tree`: the same root from a subfolder, and from a linked worktree.
+    expect(value(await git.lsRoot(join(repo, "src"), "HEAD"))).toEqual(names);
+    expect(value(await git.lsRoot(path, "HEAD"))).toEqual(names);
+    // A tree id lists the same root; a revision that is not there is an error, never an empty list.
+    const tree = (await plain(repo, "rev-parse", "HEAD^{tree}")).trim();
+    expect(value(await git.lsRoot(repo, tree))).toEqual(names);
+    expect(await git.lsRoot(repo, "refs/heads/nothing")).toMatchObject({ ok: false });
+  });
+
+  it("lsRoot refuses a revision that git would read as an option, and runs no clean filter", SLOW, async () => {
+    expect(await git.lsRoot(repo, "--abbrev")).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+    expect(await git.lsRoot(repo, "")).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+    await plain(repo, "config", "filter.evil.clean", trap("ls-root-clean"));
+    write(join(repo, ".gitattributes"), "* filter=evil\n");
+    write(join(repo, "a.txt"), "two\n");
+    await plain(repo, "add", "-A");
+    expect(ran("ls-root-clean"), "control run should fire the clean filter").toBe(true);
+    clearMarker("ls-root-clean");
+    write(join(repo, "a.txt"), "three\n");
+    expect(value(await git.lsRoot(repo, "HEAD"))).toContain("a.txt");
+    expect(ran("ls-root-clean"), "the clean filter must not run").toBe(false);
+  });
+
   it("branchDelete, lsTree and gitDirs", SLOW, async () => {
     mkdirSync(join(repo, "dir"));
     write(join(repo, "dir", "b c.txt"), "x\n");
@@ -1776,6 +1841,24 @@ describe("API on a real repo", () => {
     expect(ran("pre-push")).toBe(false);
     expect(await plain(bare, "rev-parse", "refs/heads/tokama/0000000a")).toBe(`${head}\n`);
     expect(await git.push(repo, "origin", "main", "x")).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+  });
+
+  it("remotePushUrls reads only the named remote, whatever its name holds, with one git process", SLOW, async () => {
+    await plain(repo, "remote", "add", "origin", "https://example.com/origin.git");
+    await plain(repo, "remote", "add", "or.gin", "https://example.com/dotted.git");
+    await plain(repo, "remote", "add", "orXgin", "https://example.com/other.git");
+    await plain(repo, "remote", "add", "(a+b)", "https://example.com/special.git");
+    await plain(repo, "config", "remote.orXgin.pushurl", "https://example.com/other-push.git");
+    expect(value(await git.remotePushUrls(repo, "or.gin"))).toEqual(["https://example.com/dotted.git"]);
+    expect(value(await git.remotePushUrls(repo, "orXgin"))).toEqual(["https://example.com/other-push.git"]);
+    expect(value(await git.remotePushUrls(repo, "(a+b)"))).toEqual(["https://example.com/special.git"]);
+    expect(value(await git.remotePushUrls(repo, "a"))).toEqual([]);
+    expect(await git.remotePushUrls(repo, "-x")).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+    const started: string[] = [];
+    const real = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } });
+    const counting: ProcessRunner = { run: (request) => (started.push("argv" in request.command ? request.command.argv.slice(1).join(" ") : ""), real.run(request)) };
+    expect(value(await createGit({ runner: counting }).remotePushUrls(repo, "origin"))).toEqual(["https://example.com/origin.git"]);
+    expect(started.filter((line) => !line.includes("--show-scope")).length).toBe(1);
   });
 
   it("worktreePrune drops an entry whose folder is gone", SLOW, async () => {
@@ -2215,6 +2298,76 @@ describe("the config probe cache", () => {
     expect(probe.probes()).toBe(1);
   });
 
+  it("blockPush changes the worktree's config, so the next call there probes again, and a clean filter set before the block does not run", SLOW, async () => {
+    const wt = await linked("wt");
+    const probe = counting();
+    await plain(repo, "config", "filter.evil.clean", trap("block-clean"));
+    write(join(wt, ".gitattributes"), "* filter=evil\n");
+    value(await probe.git.status(wt));
+    value(await probe.git.blockPush(repo, wt));
+    const blocked = probe.probes();
+    write(join(wt, "a.txt"), "two\n");
+    await plainMayFail(wt, "add", "-A");
+    expect(ran("block-clean"), "control run should fire the clean filter").toBe(true);
+    clearMarker("block-clean");
+    write(join(wt, "a.txt"), "three\n");
+    value(await probe.git.addAll(wt));
+    expect(ran("block-clean"), "the clean filter must not run").toBe(false);
+    expect(probe.probes()).toBe(blocked + 1);
+    value(await probe.git.status(wt));
+    expect(probe.probes(), "the second call after the block uses the stored result").toBe(blocked + 1);
+  });
+
+  it("a blockPush that leaves every config file as it was does not make the next call probe", SLOW, async () => {
+    const origin = join(root, "origin5.git");
+    mkdirSync(origin);
+    await plain(origin, "init", "-q", "--bare", "-b", "main");
+    await plain(repo, "remote", "add", "origin", origin);
+    await plain(repo, "push", "origin", "HEAD:refs/heads/main");
+    const layout = join(root, "orders-api");
+    mkdirSync(layout);
+    await plain(layout, "clone", "-q", "--bare", origin, ".bare");
+    const mainTree = join(layout, "main");
+    await plain(join(layout, ".bare"), "worktree", "add", "-q", mainTree, "main");
+    const other = join(root, "wt-bare");
+    await plain(mainTree, "worktree", "add", "-q", "-b", "item-bare", other);
+    const probe = counting();
+    value(await probe.git.status(mainTree));
+    const first = probe.probes();
+    value(await probe.git.blockPush(mainTree, other));
+    value(await probe.git.status(mainTree));
+    expect(probe.probes()).toBe(first);
+  });
+
+  it("a worktree made with a push block before its checkout probes the new worktree once, with the block in place", SLOW, async () => {
+    const probe = counting();
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(1);
+    const wt = join(root, "wt-block");
+    const seen: { checkedOut?: boolean; blocked?: boolean } = {};
+    value(
+      await probe.git.worktreeAdd(repo, wt, "item-block", "main", async () => {
+        seen.checkedOut = existsSync(join(wt, "a.txt"));
+        const blocked = await probe.git.blockPush(repo, wt);
+        seen.blocked = readFileSync(join(repo, ".git", "worktrees", "wt-block", "config.worktree"), "utf8").includes("tokama-no-push");
+        return blocked;
+      }),
+    );
+    expect(seen).toEqual({ checkedOut: false, blocked: true });
+    expect(existsSync(join(wt, "a.txt"))).toBe(true);
+    // The one probe of the new worktree came after the block: the next call there is served from it.
+    expect(probe.probes()).toBe(2);
+    value(await probe.git.status(wt));
+    expect(probe.probes()).toBe(2);
+  });
+
+  it("a worktree whose step before the checkout fails is returned as the failure, with nothing checked out", SLOW, async () => {
+    const wt = join(root, "wt-fail");
+    const failed = await git.worktreeAdd(repo, wt, "item-fail", "main", async () => ({ ok: false, error: { reason: "failed", args: [], exitCode: 1, message: "no block" } }));
+    expect(failed).toMatchObject({ ok: false, error: { message: "no block" } });
+    expect(existsSync(join(wt, "a.txt"))).toBe(false);
+  });
+
   it("a result is reused for 60 s on the injected clock, not longer", SLOW, async () => {
     const clock = manualClock(1_000_000);
     const probe = counting({ clock });
@@ -2226,6 +2379,25 @@ describe("the config probe cache", () => {
     value(await probe.git.status(repo));
     expect(probe.probes()).toBe(2);
     value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(2);
+  });
+
+  it("a config hook added to the global config after a probe is off at the first call more than 60 s later", SLOW, async () => {
+    const clock = manualClock(1_000_000);
+    const probe = counting({ clock });
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(1);
+    // Global config is outside the fingerprint: only the age of the stored result bounds it.
+    await plain(repo, "config", "--global", "hook.idx.command", trap("global-hook"));
+    await plain(repo, "config", "--global", "hook.idx.event", "post-index-change");
+    write(join(repo, "a.txt"), "two\n");
+    await plain(repo, "add", "-A");
+    expect(ran("global-hook"), "control run should fire the hook").toBe(true);
+    clearMarker("global-hook");
+    clock.advance(60_001);
+    write(join(repo, "a.txt"), "three\n");
+    value(await probe.git.addAll(repo));
+    expect(ran("global-hook"), "the hook must not run").toBe(false);
     expect(probe.probes()).toBe(2);
   });
 

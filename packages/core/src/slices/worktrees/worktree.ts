@@ -207,9 +207,9 @@ export async function createWorktree(git: Git, repo: WorktreeRepo, itemId: ItemI
     baseCommit: base.value,
   };
   const path = worktreePath(repo.path, worktree);
-  const created = await git.worktreeAdd(repo.path, path, branch, worktree.baseCommit);
   // A plain `git push` in the worktree fails; Tokama's own push runs from the repo's folder. Another way to push (for example `git -C` on the main checkout) is not stopped.
-  const added = created.ok ? await git.blockPush(repo.path, path) : created;
+  // The block is made before the checkout, so the one config probe of the new worktree already sees it.
+  const added = await git.worktreeAdd(repo.path, path, branch, worktree.baseCommit, () => git.blockPush(repo.path, path));
   if (!added.ok) {
     // Undo what this call made: the branch did not exist before it, so only a worktree on that
     // branch is ours. Another worktree registered at the path is left alone.
@@ -236,8 +236,7 @@ export async function restoreWorktree(git: Git, repo: WorktreeRepo, worktree: It
   if ((await git.revParse(repo.path, `refs/heads/${worktree.branch}`)).ok) return err({ reason: "exists", message: `branch ${worktree.branch} exists already` });
   const folder = await checkWorktreeFolder(repo, { create: true });
   if (!folder.ok) return folder;
-  const created = await git.worktreeAdd(repo.path, path, worktree.branch, worktree.baseCommit);
-  const added = created.ok ? await git.blockPush(repo.path, path) : created;
+  const added = await git.worktreeAdd(repo.path, path, worktree.branch, worktree.baseCommit, () => git.blockPush(repo.path, path));
   if (!added.ok) {
     const entries = await entriesFor(git, repo.path, path, worktree.branch);
     if (entries.ok) await removeEntries(git, repo.path, entries.value.filter((entry) => entry.branch === `refs/heads/${worktree.branch}`), true);

@@ -14,6 +14,7 @@ import {
   type ItemWorktree,
   removeWorktree,
   resetWorktreeIndex,
+  restoreWorktree,
   shortItemId,
   stageItem,
   worktreePath,
@@ -233,6 +234,61 @@ describe("createWorktree", () => {
     expect(await plain(repo.path, "branch", "--list", "tokama/*")).toBe("");
     expect(await plain(repo.path, "worktree", "list", "--porcelain")).not.toContain("0b9f12ab");
     expect(existsSync(join(repo.path, ".tokama", "wt", "0b9f12ab"))).toBe(false);
+  });
+});
+
+describe("the push block of item worktrees", () => {
+  const failing = (): Git => ({ ...git, blockPush: async () => ({ ok: false, error: { reason: "failed", args: [], exitCode: 1, message: "cannot block" } }) });
+
+  async function origin(): Promise<string> {
+    const bare = join(root, "origin.git");
+    mkdirSync(bare);
+    await plain(bare, "init", "-q", "--bare");
+    await plain(repo.path, "remote", "add", "origin", bare);
+    return bare;
+  }
+
+  async function expectNoPush(path: string, bare: string): Promise<void> {
+    await expect(plain(path, "push", "origin", "HEAD:refs/heads/item")).rejects.toThrow("tokama-no-push");
+    await expect(plain(path, "push", `file://${bare}`, "HEAD:refs/heads/item")).rejects.toThrow("tokama-no-push");
+    expect(await plain(bare, "branch", "--list")).toBe("");
+    // The repo's own push still works: Tokama's Finish push runs there.
+    await plain(repo.path, "push", "origin", "HEAD:refs/heads/ok");
+    expect(await plain(bare, "branch", "--list")).toBe("  ok");
+  }
+
+  it("createWorktree makes a worktree from which a push to origin and a push to a typed URL fail", SLOW, async () => {
+    const bare = await origin();
+    const worktree = value(await createWorktree(git, repo, ITEM_A));
+    expect(readFileSync(join(worktreePath(repo.path, worktree), "a.txt"), "utf8")).toBe("one\n");
+    await expectNoPush(worktreePath(repo.path, worktree), bare);
+  });
+
+  it("restoreWorktree makes a worktree from which a push to origin and a push to a typed URL fail", SLOW, async () => {
+    const bare = await origin();
+    const worktree = value(await createWorktree(git, repo, ITEM_A));
+    value(await discardWorktree(git, repo.path, worktree));
+    expect(value(await restoreWorktree(git, repo, worktree))).toBe(true);
+    expect(readFileSync(join(worktreePath(repo.path, worktree), "a.txt"), "utf8")).toBe("one\n");
+    await expectNoPush(worktreePath(repo.path, worktree), bare);
+  });
+
+  it("createWorktree leaves no worktree, no item branch and no folder when the push block fails", SLOW, async () => {
+    const made = await createWorktree(failing(), repo, ITEM_A);
+    expect(made).toMatchObject({ ok: false, error: { reason: "add", message: "cannot block" } });
+    expect(await plain(repo.path, "branch", "--list", "tokama/*")).toBe("");
+    expect(await plain(repo.path, "worktree", "list", "--porcelain")).not.toContain("0b9f12ab");
+    expect(existsSync(join(repo.path, ".tokama", "wt", "0b9f12ab"))).toBe(false);
+  });
+
+  it("restoreWorktree leaves no worktree, no item branch and no folder when the push block fails", SLOW, async () => {
+    const worktree = value(await createWorktree(git, repo, ITEM_A));
+    value(await discardWorktree(git, repo.path, worktree));
+    const restored = await restoreWorktree(failing(), repo, worktree);
+    expect(restored).toMatchObject({ ok: false, error: { reason: "add", message: "cannot block" } });
+    expect(await plain(repo.path, "branch", "--list", "tokama/*")).toBe("");
+    expect(await plain(repo.path, "worktree", "list", "--porcelain")).not.toContain("0b9f12ab");
+    expect(existsSync(worktreePath(repo.path, worktree))).toBe(false);
   });
 });
 
