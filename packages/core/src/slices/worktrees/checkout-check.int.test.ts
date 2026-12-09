@@ -86,7 +86,7 @@ beforeEach(async () => {
   await plain("add", "-A");
   await plain("commit", "-q", "-m", "second");
   second = await plain("rev-parse", "HEAD");
-  git = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
+  git = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home, GIT_CONFIG_NOSYSTEM: "1" } }) });
 }, SLOW.timeout);
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
@@ -300,12 +300,72 @@ describe("differingFiles", () => {
         expect(await differ(base, third)).toEqual(["mixed.txt"]);
       });
 
-      // Known false warning: git itself writes this file, but only `eol=crlf` is excused for now.
-      it("still reports the file that git wrote with CRLF under `* text` and core.eol=crlf", SLOW, async () => {
+      it("takes the file git wrote with CRLF under `* text` and core.eol=crlf as equal, and names other content", SLOW, async () => {
         await plain("config", "core.eol", "crlf");
         const [base, third] = await setup("* text\n");
         expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(converted);
+        expect(await differ(base, third)).toEqual([]);
+        writeFileSync(join(repo, "mixed.txt"), "forged\r\n");
         expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("takes the file git wrote with CRLF under `* text` and core.autocrlf=true as equal, and names other content", SLOW, async () => {
+        await plain("config", "core.autocrlf", "true");
+        const [base, third] = await setup("* text\n");
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(converted);
+        expect(await differ(base, third)).toEqual([]);
+        writeFileSync(join(repo, "mixed.txt"), "forged\r\n");
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("takes the file as equal under `* text` and core.eol=crlf with core.autocrlf=false", SLOW, async () => {
+        await plain("config", "core.eol", "crlf");
+        await plain("config", "core.autocrlf", "false");
+        const [base, third] = await setup("* text\n");
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(converted);
+        expect(await differ(base, third)).toEqual([]);
+      });
+
+      it("names the converted copy under `* text` with core.eol=crlf and core.autocrlf=input, where git leaves the blob as it is", SLOW, async () => {
+        await plain("config", "core.eol", "crlf");
+        await plain("config", "core.autocrlf", "input");
+        const [base, third] = await setup("* text\n");
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(mixedBlob);
+        expect(await differ(base, third)).toEqual([]);
+        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("names the converted copy under core.eol=crlf with no text attribute (the forged heredoc)", SLOW, async () => {
+        await plain("config", "core.eol", "crlf");
+        const [base, third] = await setup(null);
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(mixedBlob);
+        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("names the converted copy under `* text eol=lf` and core.eol=crlf", SLOW, async () => {
+        await plain("config", "core.eol", "crlf");
+        const [base, third] = await setup("* text eol=lf\n");
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(mixedBlob);
+        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("names the converted copy under `* text=auto` and core.autocrlf=true", SLOW, async () => {
+        await plain("config", "core.autocrlf", "true");
+        const [base, third] = await setup("* text=auto\n");
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(mixedBlob);
+        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("names the converted copy when the same move adds the `* text` attribute under core.autocrlf=true", SLOW, async () => {
+        await plain("config", "core.autocrlf", "true");
+        const before = await plain("rev-parse", "HEAD");
+        const third = await commitRaw({ ".gitattributes": await rawBlob("* text\n"), "mixed.txt": await rawBlob(mixedBlob) });
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(converted);
+        expect(await differ(before, third)).toEqual(["mixed.txt"]);
       });
 
       it("does not excuse the converted file when the same move changes a .gitattributes, as the attributes in the checkout are then not to be trusted", SLOW, async () => {
