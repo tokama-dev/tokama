@@ -488,7 +488,7 @@ describe("stageItem stages into a new index built from the base tree", () => {
   it("stages a worktree that was sparse at Start: the flagged files are not on disk and stay in the tree", SLOW, async () => {
     const { path, base } = await worktreeWithFolders();
     await plain(path, "sparse-checkout", "set", "--cone", "src");
-    const atStart = new Set(value(await git.indexBits(path)));
+    const atStart = new Set(value(await git.indexBits(path)).paths);
     expect([...atStart]).toEqual(["test/lib.test.txt"]);
     const tree = value(await stageItem(git, path, base, atStart));
     expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
@@ -499,7 +499,7 @@ describe("stageItem stages into a new index built from the base tree", () => {
   it("stages a worktree that was sparse at Start with a sparse index", SLOW, async () => {
     const { path, base } = await worktreeWithFolders();
     await plain(path, "sparse-checkout", "set", "--cone", "--sparse-index", "src");
-    const atStart = new Set(value(await git.indexBits(path)));
+    const atStart = new Set(value(await git.indexBits(path)).paths);
     expect(atStart.size).toBeGreaterThan(0);
     const tree = value(await stageItem(git, path, base, atStart));
     expect(await plain(path, "show", `${tree}:test/lib.test.txt`)).toBe("test");
@@ -509,7 +509,7 @@ describe("stageItem stages into a new index built from the base tree", () => {
   it("stages a file written at a path that was flagged at Start as the disk holds it", SLOW, async () => {
     const { path, base } = await worktreeWithFolders();
     await plain(path, "sparse-checkout", "set", "--cone", "src");
-    const atStart = new Set(value(await git.indexBits(path)));
+    const atStart = new Set(value(await git.indexBits(path)).paths);
     mkdirSync(join(path, "test"));
     writeFileSync(testFile(path), "gutted\n");
     const tree = value(await stageItem(git, path, base, atStart));
@@ -542,7 +542,7 @@ describe("stageItem stages into a new index built from the base tree", () => {
 
   it("stages when no flag is set", SLOW, async () => {
     const { path, base } = await worktreeWithFolders();
-    expect(value(await git.indexBits(path))).toEqual([]);
+    expect(value(await git.indexBits(path)).paths).toEqual([]);
     const tree = value(await stageItem(git, path, base));
     expect(await plain(path, "show", `${tree}:src/lib.txt`)).toBe("lib changed");
   });

@@ -1,7 +1,8 @@
 import { constants, createReadStream } from "node:fs";
-import { copyFile, lstat, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
+import { sha256Hex } from "../hash/index.js";
 import { systemClock, type Clock } from "../clock/index.js";
 import { hasCode } from "../errno/index.js";
 import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-file.js";
@@ -256,8 +257,19 @@ export interface SnapshotSkips {
   readonly count: number;
 }
 
-/** What `stageTree` returns: the tree, or the new nested repos that kept it from staging. */
-export type StagedTree = { readonly kind: "staged"; readonly tree: string } | { readonly kind: "embedded"; readonly paths: readonly string[] };
+/**
+ * What is inside the folder of a nested repo (a submodule) of the base tree: `empty` (missing, or no entry), `other` (a file, a link, or a folder that cannot be read),
+ * or a digest of the files in it (see `Git.submoduleStates`).
+ */
+export interface SubmoduleState {
+  readonly path: string;
+  readonly state: string;
+}
+
+/** What `stageTree` returns: the tree and the state of each submodule folder, or the new nested repos that kept it from staging. */
+export type StagedTree =
+  | { readonly kind: "staged"; readonly tree: string; readonly nested: readonly SubmoduleState[] }
+  | { readonly kind: "embedded"; readonly paths: readonly string[] };
 
 /** Skipped files named one by one in `SnapshotSkips.listed`: as many as the diff reply can name. */
 const SNAPSHOT_LISTED = DIFF_LIMITS.skipped;
@@ -299,9 +311,19 @@ export interface Git {
    * `ls-files -v -z`, the paths whose index entry carries the skip-worktree flag (`sparse-checkout`
    * sets it, so does `update-index --skip-worktree`) or the assume-unchanged flag. `add` leaves such
    * a path as the index has it, whatever the file on disk holds. Relative to `repo`, "/" separators,
-   * each once.
+   * each once. The same call lists the nested repos (mode 160000) of the index as `gitlinks`, so
+   * asking for them costs no process.
    */
-  indexBits(repo: string): Promise<GitResult<string[]>>;
+  indexBits(repo: string): Promise<GitResult<{ paths: string[]; gitlinks: string[] }>>;
+  /**
+   * What is in the folder of each listed nested repo of `repo`, without running git inside it (its
+   * index, config and objects are what an agent can write). A filled folder gets a digest of every
+   * file in it that git does not ignore, and of each repo nested deeper (50 at most): the files are
+   * hashed from the outer worktree with an empty scratch index and a scratch object folder, so the
+   * digest does not depend on the folder's own index flags (assume-unchanged), and nothing from the
+   * folder reaches the real object folder. Files that an ignore rule matches, tracked or not, are not in the digest.
+   */
+  submoduleStates(repo: string, paths: readonly string[]): Promise<GitResult<SubmoduleState[]>>;
   /** `indexBits` for the skip-worktree flag alone: the paths a sparse checkout leaves out. An assume-unchanged path is not listed. */
   skipWorktreePaths(repo: string): Promise<GitResult<string[]>>;
   /** `diff --cached --numstat -z --no-renames`. */
@@ -928,6 +950,92 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
    */
   const leaveGitlinks = (paths: readonly string[]) => ["--", ".", ...paths.map((path) => `:(exclude,literal)${path}`)];
 
+  /** The most nested repos of one submodule folder that `folderState` digests; names past it count in the digest by name only. */
+  const NESTED_DIGEST_LIMIT = 50;
+
+  /** Missing or no entry: `empty`; a folder inside the worktree: `filled`; anything else (a file, a link, a folder that leads out): `other`. */
+  async function folderKind(repo: string, folder: string): Promise<"empty" | "filled" | "other"> {
+    const info = await lstat(folder).catch((cause: unknown) => (hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR") ? null : undefined));
+    if (info === null) return "empty";
+    if (info === undefined || !info.isDirectory()) return "other";
+    try {
+      const [real, top] = await Promise.all([realpath(folder), realpath(repo)]);
+      if (real !== top && !real.startsWith(top.endsWith(sep) ? top : top + sep)) return "other";
+      return (await readdir(folder)).length === 0 ? "empty" : "filled";
+    } catch {
+      return "other";
+    }
+  }
+
+  /**
+   * The tree of the files in `work`, which is a folder inside `repo`'s worktree: an empty scratch
+   * index in `scratch`, the files hashed (`--info-only`: no blob is written), the trees written to
+   * the scratch object folder. Also the nested repos git lists in it (names that end in "/").
+   */
+  async function folderTree(repo: string, work: string, scratch: string): Promise<GitResult<{ tree: string; nested: string[] }>> {
+    const env = { GIT_INDEX_FILE: join(scratch, "index"), GIT_OBJECT_DIRECTORY: join(scratch, "objects") };
+    await rm(env.GIT_INDEX_FILE, { force: true });
+    const inWork = ["--work-tree", work, "-c", "core.sparseCheckout=false"];
+    const listed = await git(repo, [...inWork, "ls-files", "--others", "--exclude-standard", "-z"], env);
+    if (!listed.ok) return listed;
+    const entries = listed.value.split("\0").filter((entry) => entry !== "");
+    const files = entries.filter((entry) => !entry.endsWith("/"));
+    if (files.length > 0) {
+      const added = await git(repo, [...inWork, "update-index", "--add", "--info-only", "-z", "--stdin"], env, files.map((file) => `${file}\0`).join(""));
+      if (!added.ok) return added;
+    }
+    const tree = await git(repo, [...inWork, "write-tree", "--missing-ok"], env);
+    if (!tree.ok) return tree;
+    return ok({ tree: tree.value.trim(), nested: entries.filter((entry) => entry.endsWith("/")).map((entry) => entry.slice(0, -1)) });
+  }
+
+  /** The state of one submodule folder (see `SubmoduleState`): a digest over the sorted `path\0tree` lines of the folder and of the repos nested in it. */
+  async function folderState(repo: string, path: string): Promise<GitResult<string>> {
+    const top = join(repo, ...path.split("/"));
+    const kind = await folderKind(repo, top);
+    if (kind !== "filled") return ok(kind);
+    const scratch = await mkdtemp(join(tmpdir(), "tokama-folder-"));
+    try {
+      await mkdir(join(scratch, "objects"));
+      const lines: string[] = [];
+      const queue = [""];
+      let queued = 0;
+      for (let at = queue.shift(); at !== undefined; at = queue.shift()) {
+        const work = at === "" ? top : join(top, ...at.split("/"));
+        // A nested folder that became a link since git listed it is not read.
+        if (at !== "" && (await folderKind(repo, work)) !== "filled") {
+          lines.push(`${at}\0other`);
+          continue;
+        }
+        const digest = await folderTree(repo, work, scratch);
+        if (!digest.ok) return digest;
+        lines.push(`${at}\0${digest.value.tree}`);
+        for (const name of digest.value.nested) {
+          const child = at === "" ? name : `${at}/${name}`;
+          if (queued < NESTED_DIGEST_LIMIT) {
+            queued++;
+            queue.push(child);
+          } else {
+            lines.push(`${child}\0unread`);
+          }
+        }
+      }
+      return ok(sha256Hex(lines.sort().join("\n")));
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+
+  async function submoduleStates(repo: string, paths: readonly string[]): Promise<GitResult<SubmoduleState[]>> {
+    const states: SubmoduleState[] = [];
+    for (const path of paths) {
+      const state = await folderState(repo, path);
+      if (!state.ok) return state;
+      states.push({ path, state: state.value });
+    }
+    return ok(states);
+  }
+
   /** Per repo folder and `<full commit id>^{tree}`: the tree id git found. */
   const treeIds = new Map<string, string>();
   /** Per repo folder and full base commit id: the nested repos (mode 160000) of its tree, for `stageTree`. */
@@ -1063,11 +1171,18 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       map(git(repo, ["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"]), (out) => [...new Set(out.split("\0").flatMap((entry) => (/^[Ss] /.test(entry) ? [entry.slice(2)] : [])))]),
     indexBits: (repo) =>
       // Sparse checkout off, as in `addAll`: with it on, git drops the skip-worktree flag of a path that has a file, in memory, and so would not list the very paths `add` then leaves alone.
-      map(git(repo, ["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"]), (out) => {
-        // "<tag> <path>": `S` is skip-worktree; a lowercase tag is assume-unchanged (also on top of another tag).
-        const paths = out.split("\0").flatMap((entry) => (/^(?:S|[a-z]) /.test(entry) ? [entry.slice(2)] : []));
-        return [...new Set(paths)];
+      map(git(repo, ["-c", "core.sparseCheckout=false", "ls-files", "-v", "--stage", "-z"]), (out) => {
+        // "<tag> <mode> <blob> <stage>\t<path>": `S` is skip-worktree; a lowercase tag is assume-unchanged (also on top of another tag).
+        const entries = out.split("\0").flatMap((entry) => /^(\S) (\d+) [0-9a-f]+ \d\t(.+)$/s.exec(entry)?.slice(1) ?? []);
+        const paths: string[] = [];
+        const gitlinks: string[] = [];
+        for (let i = 0; i < entries.length; i += 3) {
+          if (/^(?:S|[a-z])$/.test(entries[i]!)) paths.push(entries[i + 2]!);
+          if (entries[i + 1] === "160000") gitlinks.push(entries[i + 2]!);
+        }
+        return { paths: [...new Set(paths)], gitlinks: [...new Set(gitlinks)] };
       }),
+    submoduleStates,
     diffCachedNumstat: (repo) =>
       map(git(repo, ["diff", "--cached", "--numstat", "-z", "--no-renames", ...DIFF_SAFE]), parseNumstat),
     async diffTreeRaw(repo, from, to) {
@@ -1184,7 +1299,10 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
         }
         const added = await git(repo, [...inTree, "add", "-A", ...leaveGitlinks(links.value)], env);
         if (!added.ok) return added;
-        return await map(git(repo, ["write-tree"], env), (out): StagedTree => ({ kind: "staged", tree: out.trim() }));
+        // After `add`, which leaves these folders alone: the state is read from the files, never by running git in them. Nothing is spawned when the base tree has no nested repo.
+        const nested = await submoduleStates(repo, links.value);
+        if (!nested.ok) return nested;
+        return await map(git(repo, ["write-tree"], env), (out): StagedTree => ({ kind: "staged", tree: out.trim(), nested: nested.value }));
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

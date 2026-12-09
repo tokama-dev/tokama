@@ -818,7 +818,7 @@ describe("API on a real repo", () => {
     const realTree = (await plain(repo, "rev-parse", "HEAD^{tree}")).trim();
     const { git: counted, started } = countingGit();
     expect(value(await counted.revParse(repo, `${base}^{tree}`))).toBe(realTree);
-    expect(value(await counted.stageTree(repo, base, []))).toEqual({ kind: "staged", tree: realTree });
+    expect(value(await counted.stageTree(repo, base, []))).toEqual({ kind: "staged", tree: realTree, nested: [] });
     // A commit whose tree has a nested repo, put in the place of the base commit.
     await plain(repo, "update-index", "--add", "--cacheinfo", `160000,${base},libs/payments`);
     await plain(repo, "commit", "-q", "-m", "with a pointer");
@@ -829,7 +829,7 @@ describe("API on a real repo", () => {
     const fresh = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
     for (const reader of [counted, fresh]) {
       expect(value(await reader.revParse(repo, `${base}^{tree}`))).toBe(realTree);
-      expect(value(await reader.stageTree(repo, base, []))).toEqual({ kind: "staged", tree: realTree });
+      expect(value(await reader.stageTree(repo, base, []))).toEqual({ kind: "staged", tree: realTree, nested: [] });
     }
     expect(started.filter((words) => words.endsWith("ls-files --stage -z"))).toHaveLength(1);
   });
@@ -934,7 +934,7 @@ describe("API on a real repo", () => {
 
       // Staging again under the ref gives the same tree, and a commit made from it holds that tree.
       const again = value(await git.stageTree(repo, base, []));
-      expect(again).toEqual({ kind: "staged", tree });
+      expect(again).toEqual({ kind: "staged", tree, nested: [] });
       const second = value(await git.commitTree(repo, tree, base, "again"));
       expect((await plain(repo, "--no-replace-objects", "cat-file", "-p", second)).split("\n")[0]).toBe(`tree ${tree}`);
 

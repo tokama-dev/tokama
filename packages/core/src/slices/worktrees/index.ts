@@ -1,5 +1,5 @@
 // Public surface of the worktrees slice.
-export { commitItem, commitMessage, resetWorktreeIndex, stageItem, type CommitError, type CommitErrorReason, type SetupFile } from "./commit.js";
+export { commitItem, commitMessage, resetWorktreeIndex, stageItem, SUBMODULE_FAILURE_MARKS, type CommitError, type CommitErrorReason, type SetupFile, type SubmoduleRecord } from "./commit.js";
 export { buildDiff, gitQuoted, treeDiff, type DiffError, type TreeDiff } from "./diff.js";
 export { createTrialWorktree, removeTrialWorktree, trialFolderName, trialWorktreePath } from "./trial.js";
 export { worktreeSnapshot, type FileSnapshot, type FileState } from "./snapshot.js";

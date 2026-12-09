@@ -30,6 +30,7 @@ export {
   type SnapshotSkip,
   type SnapshotSkips,
   type StagedTree,
+  type SubmoduleState,
   type StatusEntry,
   type TreeChange,
   type WorktreeEntry,
