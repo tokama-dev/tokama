@@ -90,7 +90,8 @@ describe("PrivacyPage", () => {
     const page = render();
     await page.show();
     expect($$(".pv-host").map((el) => el.textContent)).toEqual(expect.arrayContaining(["updates.tokama.dev", "api.tokama.dev", "github.com"]));
-    expect(container.textContent).not.toMatch(/\bon (a|your) Mac\b|this Mac\b/);
+    const decidedLine = "Your code and results go only to AI models on this machine.";
+    expect((container.textContent ?? "").replace(decidedLine, "")).not.toMatch(/\bon (a|your) Mac\b|this Mac\b|this machine\b/);
     expect(container.textContent).toContain("workflow");
     expect(container.querySelector("img, svg image")).toBeNull();
   });
