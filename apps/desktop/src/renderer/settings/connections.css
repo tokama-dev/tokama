@@ -196,6 +196,18 @@
   overflow-wrap: anywhere;
 }
 
+/* What the server itself said: its own line breaks, as text. */
+.cx-output {
+  margin: 0;
+  padding: var(--space-6) var(--space-8);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .cx-field {
   display: flex;
   flex-direction: column;

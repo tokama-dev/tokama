@@ -162,6 +162,8 @@ export type ConnectorReason =
 /** A call that failed. `message` is one plain sentence with no secret value in it; text of the system's own is cut and cleaned. */
 export interface ConnectorError extends PortError {
   readonly reason: ConnectorReason;
+  /** What the system itself said (a server's error output), scrubbed and cut, with its line breaks kept. Never part of `message`. Absent when it said nothing. */
+  readonly output?: string;
 }
 
 /** What a tool call answered: its text (cut to 1 MiB) and whether the system calls it an error. */

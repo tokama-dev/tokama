@@ -1,6 +1,6 @@
 import { SecretEnvNameSchema, SecretHeaderNameSchema } from "@tokama/core";
 import { describe, expect, it } from "vitest";
-import { canSave, commandFields, connectionId, joinCommand, labelsOf, listingChange, reachOf, secretNamesProblem, serverKey, splitCommand, stateOf } from "./connectionsModel.js";
+import { canSave, commandFields, connectionId, joinCommand, labelsOf, reachOf, secretNamesProblem, serverKey, splitCommand, stateOf, testTook } from "./connectionsModel.js";
 
 describe("the command line", () => {
   it("splits on spaces and groups quoted words", () => {
@@ -79,14 +79,14 @@ describe("serverKey", () => {
   });
 });
 
-describe("listingChange", () => {
-  const tool = (name: string) => ({ name, description: "" });
-  it("finds the tools a Test added and keeps the ones that are gone", () => {
-    expect(listingChange([tool("query"), tool("explain")], [tool("query"), tool("vacuum")], ["explain"])).toEqual({ added: ["vacuum"], gone: ["explain"] });
+describe("testTook", () => {
+  it("writes the time the engine recorded, to a tenth of a second under ten seconds", () => {
+    expect(testTook({ tested: { at: 1, ok: true, tookMs: 1234 } })).toBe("1.2 s");
+    expect(testTook({ tested: { at: 1, ok: false, tookMs: 25_000 } })).toBe("25 s");
   });
-  it("says nothing for the first Test, or when the list is the same", () => {
-    expect(listingChange([], [tool("query")], [])).toBeUndefined();
-    expect(listingChange([tool("query")], [tool("query")], [])).toBeUndefined();
+  it("says nothing for a result with no recorded time, or no Test", () => {
+    expect(testTook({ tested: { at: 1, ok: true } })).toBeUndefined();
+    expect(testTook({})).toBeUndefined();
   });
 });
 

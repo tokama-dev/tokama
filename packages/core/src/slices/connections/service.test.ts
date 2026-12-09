@@ -50,12 +50,15 @@ const has = async (connectionId: string, key: string) => {
   return found.ok && found.value;
 };
 const tools = (...names: string[]): ToolInfo[] => names.map((name) => ({ name, description: `Does ${name}.` }));
-const connector = (listing: () => ToolInfo[] | string, seen: ConnectorTarget[] = []) => (target: ConnectorTarget): Connector => {
+/** A string is a failure's message; `{ message, output }` a failure with the server's own words. */
+const connector = (listing: () => ToolInfo[] | string | { message: string; output: string }, seen: ConnectorTarget[] = []) => (target: ConnectorTarget): Connector => {
   seen.push(target);
   return {
     listTools: () => {
       const result = listing();
-      return Promise.resolve(typeof result === "string" ? err({ code: "failed" as const, message: result, reason: "failed" as const }) : ok(result));
+      if (Array.isArray(result)) return Promise.resolve(ok(result));
+      const failure = typeof result === "string" ? { message: result } : result;
+      return Promise.resolve(err({ code: "failed" as const, reason: "failed" as const, ...failure }));
     },
     callTool: () => Promise.resolve(ok({ text: "", isError: false })),
   };
@@ -332,8 +335,56 @@ describe("testConnection and ticks", () => {
     expect(seen[0]?.secrets["API_KEY"]?.reveal()).toBe(MARKER);
     expect(tested.value.connection.tools).toEqual([{ name: "query", description: "Runs a query.", readHint: true }, { name: "drop", description: "Does drop." }]);
     expect(tested.value.connection.ticked).toEqual([]);
-    expect(tested.value.connection.tested).toEqual({ at: 1_700_000_000_000, ok: true });
+    expect(tested.value.connection.tested).toEqual({ at: 1_700_000_000_000, ok: true, tookMs: 0 });
+    expect(tested.value.connection.newTools).toBeUndefined();
     expect(file()).not.toContain(MARKER);
+  });
+
+  it("records how long the server took, for a passed and for a failed Test, and keeps it after a reload", async () => {
+    const clock = manualClock(1_700_000_000_000);
+    const timed = { ...options, clock };
+    await addConnection(timed, { id: "orders-db", ...stdio() });
+    const passed = await testConnection({ ...timed, connect: connector(() => (clock.advance(1234), tools("query"))) }, "orders-db");
+    expect(passed.ok && passed.value.connection.tested?.tookMs).toBe(1234);
+    const failed = await testConnection({ ...timed, connect: connector(() => (clock.advance(25_000), "The server did not answer in time.")) }, "orders-db");
+    expect(failed.ok && failed.value.connection.tested).toMatchObject({ ok: false, tookMs: 25_000 });
+    const listed = await listConnections(timed);
+    expect(listed.ok && listed.value.connections[0]?.tested?.tookMs).toBe(25_000);
+  });
+
+  it("stores the tools that are new and the ticked ones that are gone, so they survive a reload", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio() });
+    let listing = tools("query", "describe");
+    const connect = connector(() => listing);
+    await testConnection({ ...options, connect }, "orders-db");
+    await setConnectionTools(options, "orders-db", ["query", "describe"]);
+    listing = tools("query", "explain", "vacuum");
+    await testConnection({ ...options, connect }, "orders-db");
+    const listed = await listConnections(options);
+    expect(listed.ok && listed.value.connections[0]).toMatchObject({ ticked: ["query"], newTools: ["explain", "vacuum"], goneTools: ["describe"] });
+    expect(file()).toContain("new_tools");
+    // Ticking a new tool ends its "new"; a failed Test and an edit that keeps the server change nothing.
+    await setConnectionTools(options, "orders-db", ["query", "vacuum"]);
+    await testConnection({ ...options, connect: connector(() => "The server did not answer in time.") }, "orders-db");
+    await editConnection(options, "orders-db", stdio({ name: "Renamed" }));
+    const after = await listConnections(options);
+    expect(after.ok && after.value.connections[0]).toMatchObject({ newTools: ["explain"], goneTools: ["describe"] });
+    // The next Test that lists the same tools finds nothing new and nothing gone.
+    await testConnection({ ...options, connect }, "orders-db");
+    const same = await listConnections(options);
+    expect(same.ok && same.value.connections[0]?.newTools).toBeUndefined();
+    expect(same.ok && same.value.connections[0]?.goneTools).toBeUndefined();
+  });
+
+  it("drops what a Test found when the server changes", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio() });
+    let listing = tools("query");
+    const connect = connector(() => listing);
+    await testConnection({ ...options, connect }, "orders-db");
+    listing = tools("query", "explain");
+    await testConnection({ ...options, connect }, "orders-db");
+    const edited = await editConnection(options, "orders-db", stdio({ server: { transport: "stdio", command: "other-mcp", args: [] } }));
+    expect(edited.ok && edited.value.connection.newTools).toBeUndefined();
   });
 
   it("keeps ticks of tools still listed, leaves a new tool unticked and reports a ticked tool that is gone", async () => {
@@ -367,6 +418,25 @@ describe("testConnection and ticks", () => {
     expect(failed.value.connection.tested?.reason).not.toContain(MARKER);
     expect(failed.value.connection.tools.map((tool) => tool.name)).toEqual(["query"]);
     expect(file()).not.toContain(MARKER);
+  });
+
+  it("keeps what the server said apart from the reason, with its line breaks, scrubbed of every secret and cut", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio() });
+    const said = `line one\nAuthorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789\nkey ${MARKER}\n${"x".repeat(2000)}`;
+    const failed = await testConnection({ ...options, connect: connector(() => ({ message: "The server exited with code 1 before it answered.", output: said })) }, "orders-db");
+    expect(failed.ok).toBe(true);
+    if (!failed.ok) return;
+    const tested = failed.value.connection.tested;
+    expect(tested?.reason).toBe("The server exited with code 1 before it answered.");
+    expect(tested?.output?.startsWith("line one\n")).toBe(true);
+    expect(tested?.output).toContain("[secret]");
+    expect(tested?.output).not.toContain(MARKER);
+    expect(tested?.output).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+    expect(tested?.output?.length).toBeLessThanOrEqual(1000);
+    expect(file()).not.toContain(MARKER);
+    // A Test that passes later leaves no old output behind.
+    const passed = await testConnection({ ...options, connect: connector(() => tools("query")) }, "orders-db");
+    expect(passed.ok && passed.value.connection.tested?.output).toBeUndefined();
   });
 
   it("scrubs a description in which the server echoes a secret, before it is cut", async () => {

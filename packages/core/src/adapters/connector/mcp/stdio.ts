@@ -9,7 +9,7 @@ import type { ChildInput, ProcessRunner, RunResult } from "../../../kernel/proce
 import { err, ok, type Result } from "../../../kernel/result/index.js";
 import { type Secret, scrubSecrets } from "../../../kernel/secrets/index.js";
 import { cutText } from "../../../kernel/text/index.js";
-import { fault, MAX_MESSAGE_BYTES, parseMessage, plain, waited } from "./protocol.js";
+import { fault, faultWithOutput, MAX_MESSAGE_BYTES, parseMessage, plain, plainLines, waited } from "./protocol.js";
 import type { Rpc } from "./session.js";
 
 export interface StdioServer {
@@ -101,7 +101,7 @@ export async function withStdio<T>(server: StdioServer, options: StdioOptions, w
       const resolve = pending.get(id);
       if (resolve === undefined) return;
       pending.delete(id);
-      if (message.value.error !== undefined) resolve(err(fault("failed", `The server answered with an error: ${plain(message.value.error.message ?? "no message", 300, values)}`)));
+      if (message.value.error !== undefined) resolve(err(faultWithOutput("failed", "The server answered with an error.", message.value.error.message ?? "", values)));
       else resolve(ok(message.value.result));
     };
 
@@ -145,9 +145,8 @@ function ended(result: RunResult, server: StdioServer, said: { stderr: string; n
   }
   if (result.timedOut) return fault("timed_out", `The server did not answer in time (${waited(timeoutMs)}).`);
   if (signal.aborted) return fault("aborted", "The test was stopped.");
-  const tail = plain(said.stderr, 300, secrets);
-  const printed = plain(said.noise, 150, secrets);
-  const detail = `${tail === "" ? "" : ` It said: ${tail}`}${printed === "" ? "" : ` It printed text that is not MCP: ${printed}`}`;
-  if (result.exitCode !== null) return fault("exited", `The server exited with code ${result.exitCode} before it answered.${detail}`);
-  return fault("exited", `The server was stopped by the signal ${result.signal ?? "unknown"} before it answered.${detail}`);
+  const message = result.exitCode !== null ? `The server exited with code ${result.exitCode} before it answered.` : `The server was stopped by the signal ${result.signal ?? "unknown"} before it answered.`;
+  // What it printed that is not MCP comes after what it wrote to stderr, cut shorter so it cannot push the stderr out.
+  const printed = plainLines(said.noise, 150, secrets);
+  return faultWithOutput("exited", message, `${said.stderr.trim()}${printed === "" ? "" : `\n${printed}`}`, secrets, "tail");
 }

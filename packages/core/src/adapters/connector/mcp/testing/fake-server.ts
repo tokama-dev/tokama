@@ -34,6 +34,11 @@ if (scenario === "retry") {
   for (let attempt = 1; attempt <= 60; attempt++) process.stderr.write(`retry ${String(attempt).padStart(2, "0")}: auth failed token=${token}\n`);
   process.stderr.write(`giving up${".".repeat(Number(process.argv[3] ?? "0"))}\n`, () => process.exit(1));
 }
+if (scenario === "long-log") {
+  for (let line = 1; line <= 40; line++) process.stderr.write(`INFO starting step ${line} of the orders server startup\n`);
+  process.stderr.write("FATAL: invalid API key\n");
+  process.exit(4);
+}
 if (scenario === "edge") {
   // The value of API_KEY lies across the edge of the 2000 characters of the tail that are kept.
   const key = process.env["API_KEY"] ?? "";

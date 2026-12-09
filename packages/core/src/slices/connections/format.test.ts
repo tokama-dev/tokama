@@ -54,9 +54,14 @@ describe("credentialInValueWarning", () => {
 
 describe("ticks", () => {
   it("leaves a new tool unticked and reports a ticked tool that is gone", () => {
-    const result = applyListing(["a", "b"], [{ name: "a", description: "" }, { name: "c", description: "" }]);
+    const result = applyListing(["a", "b"], [{ name: "a", description: "" }, { name: "c", description: "" }], ["a", "b"]);
     expect(result.ticked).toEqual(["a"]);
     expect(result.gone).toEqual(["b"]);
+    expect(result.added).toEqual(["c"]);
+  });
+
+  it("calls no tool new when there was no listing before", () => {
+    expect(applyListing([], [{ name: "a", description: "" }], undefined).added).toEqual([]);
   });
 
   it("refuses a name that is not listed and keeps the listing's order", () => {

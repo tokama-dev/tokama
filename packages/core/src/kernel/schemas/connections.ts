@@ -20,6 +20,8 @@ export const MAX_CONNECTION_TOOLS = 200;
 export const MAX_TOOL_DESCRIPTION = 300;
 export const MAX_TOOL_NAME = 128;
 export const MAX_TEST_REASON = 600;
+/** The most characters of a failed Test's server output. */
+export const MAX_TEST_OUTPUT = 1000;
 
 /** A tool name as the server gives it. Ticked names reach an AI CLI's allow list, so the set of characters is small. */
 export const ToolNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/, "must be a tool name: letters, digits, _, - and .");
@@ -55,12 +57,16 @@ const httpTransport = z.strictObject({
   secretHeaders: z.array(ConnectionSecretSchema).max(20),
 });
 
-/** The result of the last Test: when, and the tools or the plain reason it failed. */
+/** The result of the last Test: when, how long it took, and the plain reason it failed. */
 export const ConnectionTestSchema = z.strictObject({
   at: EpochMsSchema,
   ok: z.boolean(),
-  /** Why the Test failed, as one plain sentence; absent when it passed. */
+  /** How long the Test took, from the start of the server to its answer or failure. Absent for a result stored before this was recorded. */
+  tookMs: z.int().nonnegative().optional(),
+  /** Why the Test failed, as one plain sentence of Tokama's own; absent when it passed. */
   reason: z.string().min(1).max(MAX_TEST_REASON).optional(),
+  /** What the server itself said when the Test failed: scrubbed, cut, line breaks kept. Text from the server, shown as text only. Absent when it said nothing. */
+  output: z.string().min(1).max(MAX_TEST_OUTPUT).optional(),
 });
 
 /** A workflow that names a connection, and the names of its steps that do. */
@@ -83,6 +89,10 @@ export const ConnectionSchema = z.strictObject({
   /** The tool names an agent step may call: a subset of `tools`. */
   ticked: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS),
   tested: ConnectionTestSchema.optional(),
+  /** Tools the last successful Test found that the Test before it did not list, and that are still unticked. Absent when there are none (and for the first Test, where every tool is new). */
+  newTools: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS).optional(),
+  /** Ticked tools the last successful Test did not find any more. They are no longer ticked. Absent when there are none. */
+  goneTools: z.array(ToolNameSchema).max(MAX_CONNECTION_TOOLS).optional(),
   usedBy: z.array(ConnectionUsedBySchema).max(200),
   /** Set only on the fake engine's sample connections: they are not in connections.yaml, so they cannot be edited or removed. */
   sample: z.literal(true).optional(),

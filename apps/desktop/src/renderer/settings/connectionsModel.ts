@@ -2,6 +2,7 @@
 // the one command line the form shows for a server's command and arguments, the id of a new
 // connection, and the fields an edit sends. Plain functions, so every rule has a test.
 import type { Connection, ConnectionTool } from "@tokama/core";
+import { formatDuration } from "../format/duration.js";
 import { type Mark, markOf } from "../ui/status.js";
 
 /** Splits a command line into the program and its arguments, as the engine starts them (no shell). Double and single quotes group words; inside double quotes `\"` and `\\` are escapes. */
@@ -68,25 +69,8 @@ export const toolCount = (count: number): string => (count === 1 ? "1 tool" : `$
 /** The tools the server says only read: what "Tick the ones the server says only read" ticks. */
 export const readOnlyTools = (tools: readonly ConnectionTool[]): string[] => tools.filter((tool) => tool.readHint === true).map((tool) => tool.name);
 
-/** What a Test changed in the listing: tools that were not there before (not ticked) and ticked tools that are gone. Absent for the first Test, where every tool is new. */
-export interface ListingChange {
-  readonly added: readonly string[];
-  readonly gone: readonly string[];
-  /** What the engine said about the saved fields (a password in a URL kept as plain text); shown under the heading like the rest. */
-  readonly warnings?: readonly string[] | undefined;
-}
-
-/** The change with the engine's warnings added; the warnings alone make a change worth showing. */
-export function withWarnings(change: ListingChange | undefined, warnings: readonly string[] | undefined): ListingChange | undefined {
-  return warnings === undefined || warnings.length === 0 ? change : { added: change?.added ?? [], gone: change?.gone ?? [], warnings };
-}
-
-export function listingChange(before: readonly ConnectionTool[], after: readonly ConnectionTool[], gone: readonly string[]): ListingChange | undefined {
-  if (before.length === 0) return undefined;
-  const known = new Set(before.map((tool) => tool.name));
-  const added = after.filter((tool) => !known.has(tool.name)).map((tool) => tool.name);
-  return added.length === 0 && gone.length === 0 ? undefined : { added, gone };
-}
+/** How long the last Test took: "1.2 s", "4 m 12 s". Absent for a result stored before the engine recorded it. */
+export const testTook = (connection: Pick<Connection, "tested">): string | undefined => (connection.tested?.tookMs === undefined ? undefined : formatDuration(connection.tested.tookMs, "fine"));
 
 /** The fields `edit_connection` and `add_connection` share, as the form holds them. */
 export interface FormFields {
