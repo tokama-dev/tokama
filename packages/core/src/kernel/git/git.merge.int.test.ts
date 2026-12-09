@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createProcessRunner, type ProcessRunner } from "../process/index.js";
-import { createGit, type Git } from "./git.js";
+import { MERGE_BASE_GIT_VERSION, createGit, type Git } from "./git.js";
+import { gitAtLeast } from "./testing/installed-git.js";
 
 // `mergeTreeChecked` against real git: the merge of an item's commit into a base branch that moved, made
 // in a private folder of hashed objects and in the repo's own, and refused when they do not agree.
@@ -87,7 +88,11 @@ async function moved(files: Record<string, string>, onMain: () => void | Promise
   return { base, item, main };
 }
 
-describe("mergeTreeChecked: an honest merge gives the tree git gives", () => {
+// Below git 2.40 `mergeTreeChecked` answers "unsupported" (the last describe of this file), so the
+// two groups that merge for real need git 2.40.
+const mergeBase = gitAtLeast(MERGE_BASE_GIT_VERSION);
+
+describe.skipIf(!mergeBase)("mergeTreeChecked: an honest merge gives the tree git gives", () => {
   const shapes: Record<string, { files: Record<string, string>; main: () => void; item: () => void }> = {
     "a line on each side of one file": { files: { "f.txt": LINES }, main: () => write("f.txt", `${LINES}9\n`), item: () => write("f.txt", `0\n${LINES}`) },
     "different files, and a .gitattributes in a folder that neither side touches": {
@@ -165,7 +170,7 @@ describe("mergeTreeChecked: an honest merge gives the tree git gives", () => {
   });
 });
 
-describe("mergeTreeChecked: objects that do not match their ids", () => {
+describe.skipIf(!mergeBase)("mergeTreeChecked: objects that do not match their ids", () => {
   const setup = () => moved({ "src/auth.ts": "a\nb\nc\nd\ne\nf\ng\nh\n" }, () => write("src/auth.ts", "a\nb\nc\nVERIFY\nd\ne\nf\ng\nh\n"), () => write("src/auth.ts", "a\nb\nc\nd\ne\nf\ng\nh // tidy\n"));
 
   it("finds the base branch's blob that holds the base content", SLOW, async () => {

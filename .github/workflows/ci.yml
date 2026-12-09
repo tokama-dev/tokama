@@ -300,3 +300,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test:all
+
+  # The int tests of the git wrapper on git 2.39 (Debian bookworm), which the engine supports down
+  # to 2.38. The other jobs run a new git, so they never take the paths for git before 2.40 and
+  # 2.41 (no --merge-base, no --attr-source) or check that git before 2.54 has no config hooks.
+  # Not a required check. Nightly and manual runs only.
+  git-older:
+    name: git 2.39 (ubuntu-latest)
+    needs: plan
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.plan.outputs.skip_nightly != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: node:22-bookworm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: git --version
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run --config tooling/vitest.config.ts --project int packages/core/src/kernel/git

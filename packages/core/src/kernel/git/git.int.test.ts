@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock, type Clock } from "../clock/index.js";
 import { createProcessRunner, type ProcessRunner, type RunRequest, type RunResult } from "../process/index.js";
 import {
+  ATTR_SOURCE_GIT_VERSION,
   DIFF_SAFE,
   GIT_SAFE_CONFIG,
+  MERGE_BASE_GIT_VERSION,
   NO_DRIVER_COMMANDS,
   SNAPSHOT_LIMITS,
   createGit,
@@ -20,6 +22,7 @@ import {
   supportsNoLazyFetch,
   type Git,
 } from "./git.js";
+import { CONFIG_HOOK_GIT_VERSION, gitAtLeast } from "./testing/installed-git.js";
 
 // Hardening cases ported from ai-pipeline tests/test_loop_stub.py (commit hooks do not run,
 // fsmonitor written into .git/config does not run), plus one case per configured tool the issue
@@ -27,6 +30,8 @@ import {
 // trap is real), then runs the wrapper and sees no marker. Markers live outside the repo.
 
 const SLOW = { timeout: 20_000 };
+
+const configHooks = gitAtLeast(CONFIG_HOOK_GIT_VERSION);
 
 let root: string;
 let home: string;
@@ -278,7 +283,7 @@ describe("repo config, hooks and attributes never run code", () => {
     );
   });
 
-  it("a hook that config defines (hook.<name>.command), on update-ref and add", SLOW, async () => {
+  it.skipIf(!configHooks)("a hook that config defines (hook.<name>.command), on update-ref and add", SLOW, async () => {
     for (const [name, event] of [["ref", "reference-transaction"], ["idx", "post-index-change"]] as const) {
       await plain(repo, "config", `hook.${name}.command`, trap(name));
       await plain(repo, "config", `hook.${name}.event`, event);
@@ -306,7 +311,8 @@ describe("repo config, hooks and attributes never run code", () => {
     // Plain git shows the filter and the hook are armed.
     await plain(repo, "add", "-A");
     expect(ran("skip-clean"), "control run should fire the clean filter").toBe(true);
-    expect(ran("skip-hook"), "control run should fire the hook").toBe(true);
+    // A git older than 2.54 has no config hooks: the setting is inert there.
+    expect(ran("skip-hook"), "control run fires the hook only on a git with config hooks").toBe(configHooks);
     clearMarker("skip-clean");
     clearMarker("skip-hook");
     write(join(repo, "a.txt"), "three\n");
@@ -333,7 +339,7 @@ describe("repo config, hooks and attributes never run code", () => {
     write(join(repo, "a.txt"), "two\n");
     await plain(repo, "add", "-A");
     expect(ran("each-clean"), "control run should fire the clean filter").toBe(true);
-    expect(ran("each-hook"), "control run should fire the hook").toBe(true);
+    expect(ran("each-hook"), "control run fires the hook only on a git with config hooks").toBe(configHooks);
     for (const [command, run] of Object.entries(cases)) {
       clearMarker("each-clean");
       clearMarker("each-hook");
@@ -344,7 +350,7 @@ describe("repo config, hooks and attributes never run code", () => {
     }
   });
 
-  it("a config hook set only in a worktree's config.worktree", SLOW, async () => {
+  it.skipIf(!configHooks)("a config hook set only in a worktree's config.worktree", SLOW, async () => {
     await plain(repo, "config", "extensions.worktreeConfig", "true");
     const wt = join(root, "wt");
     value(await git.worktreeAdd(repo, wt, "hardened", "main"));
@@ -1728,6 +1734,13 @@ describe("API on a real repo", () => {
     // Control: plain git reads the attributes from the worktree and hides the lines.
     expect(await plain(repo, "diff", from, tree)).toContain("Binary files");
     const patch = value(await git.diffTrees(repo, from, tree));
+    if (!gitAtLeast(ATTR_SOURCE_GIT_VERSION)) {
+      // No --attr-source on this git: the lines stay hidden, and the git_attributes flag (see the
+      // integrity flags test for an older git) is what warns about the changed .gitattributes.
+      expect(patch).toContain("Binary files");
+      expect(patch).not.toContain("-one\n+two\n");
+      return;
+    }
     expect(patch).toContain("-one\n+two\n");
     expect(patch).not.toContain("Binary files");
     const shown = value(await git.diffPatch(repo, from, tree, 100_000)).text;
@@ -2012,8 +2025,20 @@ describe("API on a real repo", () => {
     await provesBlocked(
       "merge-driver",
       () => plainMayFail(repo, "merge-tree", "--write-tree", main, other),
-      async () => expect(value(await git.mergeTree(repo, main, other))).toEqual({ clean: false, conflicts: ["a.txt"] }),
+      async () => {
+        if (gitAtLeast(MERGE_BASE_GIT_VERSION)) {
+          expect(value(await git.mergeTree(repo, main, other))).toEqual({ clean: false, conflicts: ["a.txt"] });
+          return;
+        }
+        // Without --merge-base (git 2.40) the blanked driver makes merge-tree exit 128, not report a conflict.
+        expect(await git.mergeTree(repo, main, other)).toMatchObject({ ok: false, error: { reason: "failed", exitCode: 128 } });
+      },
     );
+    if (!gitAtLeast(MERGE_BASE_GIT_VERSION)) {
+      // The Finish merge needs --merge-base, so on this git it is refused, and the driver stays unrun.
+      expect(value(await git.mergeTreeChecked(repo, base, main, other))).toEqual({ kind: "unsupported" });
+      expect(ran("merge-driver")).toBe(false);
+    }
   });
 
   it("mergeFastForward moves the checkout forward, runs no hook, and refuses what is not a fast-forward", SLOW, async () => {
@@ -2301,6 +2326,20 @@ describe("how git is called", () => {
       if (request.stdout?.file !== undefined) writeFileSync(request.stdout.file, `${version}\n`);
       return Promise.resolve({ kind: "finished", pid: 1, exitCode: 0, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 });
     },
+  });
+
+  it("a stdout file that cannot be read gives an error result, not a rejection", async () => {
+    const finished = { kind: "finished", pid: 1, exitCode: 0, signal: null, timedOut: false, aborted: false, startedAt: 0, endedAt: 0, durationMs: 0 } as const;
+    // No file at all (ENOENT), and a folder where the file should be (EISDIR).
+    const missing: ProcessRunner = { run: () => Promise.resolve(finished) };
+    const folder: ProcessRunner = {
+      run: (request) => {
+        if (request.stdout?.file !== undefined) mkdirSync(request.stdout.file);
+        return Promise.resolve(finished);
+      },
+    };
+    expect(await createGit({ runner: missing }).revParse(repo, "HEAD")).toMatchObject({ ok: false, error: { reason: "failed", message: expect.stringContaining("ENOENT") } });
+    expect(await createGit({ runner: folder }).revParse(repo, "HEAD")).toMatchObject({ ok: false, error: { reason: "failed", message: expect.stringContaining("EISDIR") } });
   });
 
   it("checkGitVersion accepts git 2.38 and newer, 2.43 included", async () => {
@@ -2615,7 +2654,7 @@ describe("the config probe cache", () => {
     expect(probe.probes()).toBe(2);
   });
 
-  it("a config hook added to the global config after a probe is off at the first call more than 60 s later", SLOW, async () => {
+  it.skipIf(!configHooks)("a config hook added to the global config after a probe is off at the first call more than 60 s later", SLOW, async () => {
     const clock = manualClock(1_000_000);
     const probe = counting({ clock });
     value(await probe.git.status(repo));

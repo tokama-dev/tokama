@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { sha256Hex } from "../hash/index.js";
 import { systemClock, type Clock } from "../clock/index.js";
-import { hasCode } from "../errno/index.js";
+import { errnoCode, hasCode } from "../errno/index.js";
 import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-file.js";
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
@@ -806,7 +806,13 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       const failure = (reason: GitErrorReason, exitCode: number | null, message: string, stdout?: string): GitResult<never> =>
         err({ reason, args, exitCode, message, ...(stdout !== undefined && { stdout: stdout.slice(0, STDERR_CAP) }) });
       if (result.kind === "not-started") return failure("spawn-error", null, result.message);
-      const stdout = readStdout !== undefined ? await readStdout(stdoutFile) : Number.isFinite(maxBytes) ? await readPrefix(stdoutFile, maxBytes) : { text: await readFile(stdoutFile, "utf8"), cut: false };
+      let stdout: { text: string; cut: boolean };
+      try {
+        stdout = readStdout !== undefined ? await readStdout(stdoutFile) : Number.isFinite(maxBytes) ? await readPrefix(stdoutFile, maxBytes) : { text: await readFile(stdoutFile, "utf8"), cut: false };
+      } catch (error) {
+        // An I/O error on the temp file (disk full, a removed folder) is a result, not a rejection.
+        return failure("failed", result.exitCode, `cannot read the output of git ${args[0] ?? ""}: ${errnoCode(error) ?? (error instanceof Error ? error.message : String(error))}`);
+      }
       // Some failures are reported on stdout only (commit: "nothing to commit").
       const message = (stderr.length > 0 ? stderr.join("\n") : stdout.text).slice(0, STDERR_CAP);
       if (result.timedOut) return failure("timed-out", result.exitCode, message);
