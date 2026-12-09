@@ -81,9 +81,11 @@ const withCrlf = (blob: Buffer): Buffer => Buffer.from(blob.toString("latin1").r
  *   hashed in Node (a forged copy does not hash to its id) and converted the same way;
  * - a file that skipped the Node hash and is byte-equal to its blob (git writes a blob with CRLF unchanged) is equal.
  * When most files differ in Node only because of a conversion, the files after the first few go to `git hash-object` unhashed.
+ * `crlfByConfig` is what `Git.crlfFromConfig` said before the merge wrote the checkout (the config can include a tracked file the merge
+ * rewrites); false, the default, gives no config excuse.
  * A file that cannot be read is listed apart, not thrown: the merge is done when this runs.
  */
-export async function differingFiles(git: Git, repoPath: string, from: string, to: string): Promise<Result<CheckoutCheck, string>> {
+export async function differingFiles(git: Git, repoPath: string, from: string, to: string, crlfByConfig = false): Promise<Result<CheckoutCheck, string>> {
   const listed = await git.diffTreeRaw(repoPath, from, to);
   if (!listed.ok) return err(listed.error.message);
   const differ: Entry[] = [];
@@ -130,7 +132,7 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
   let crlfPaths: Promise<Set<string>> | undefined;
   let attributesTrusted = false;
   const writtenCrlf = (paths: readonly string[]): Promise<Set<string>> => {
-    crlfPaths ??= attributesTrusted ? git.eolCrlfPaths(repoPath, paths).then((found) => new Set(found.ok ? found.value : [])) : Promise.resolve(new Set<string>());
+    crlfPaths ??= attributesTrusted ? git.eolCrlfPaths(repoPath, paths, crlfByConfig).then((found) => new Set(found.ok ? found.value : [])) : Promise.resolve(new Set<string>());
     return crlfPaths;
   };
   /** True when the file is the blob of `entry` as git writes it for a path that `eolCrlfPaths` names (`eol=crlf`, or `text` with `core.autocrlf=true` or `core.eol=crlf`). */
