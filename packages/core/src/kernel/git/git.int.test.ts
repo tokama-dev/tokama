@@ -964,6 +964,44 @@ describe("API on a real repo", () => {
       expect(await blobOf(tree, "x.sh")).toBe(10);
     });
 
+    describe("a folder named with bytes that are not UTF-8", () => {
+      // APFS refuses such names, so these run on Linux only.
+      const linux = it.skipIf(process.platform === "darwin");
+      const folder = Buffer.from([0xff]);
+      const at = (...rest: string[]) => Buffer.concat([Buffer.from(`${repo}/`), folder, ...rest.map((name) => Buffer.from(`/${name}`))]);
+
+      linux("refuses an ignored .gitattributes there (its decoded name cannot be asked)", SLOW, async () => {
+        const base = await baseWithAttributes();
+        mkdirSync(at());
+        writeFileSync(at(".gitignore"), ".gitattributes\n");
+        writeFileSync(at(".gitattributes"), "x.sh -text\n");
+        writeFileSync(at("x.sh"), "one\r\ntwo\n");
+        const staged = value(await git.stageTree(repo, base, [])) as { kind: string };
+        expect(staged.kind).toBe("ignored-attributes");
+      });
+
+      linux("refuses a tracked .gitattributes there that the worktree deleted (it cannot be taken out of the index)", SLOW, async () => {
+        mkdirSync(at());
+        writeFileSync(at(".gitattributes"), "* -text\n");
+        writeFileSync(at(".editorconfig"), "root = true\n");
+        writeFileSync(at("x.sh"), "a\n");
+        await plain(repo, "add", "-A");
+        await plain(repo, "commit", "-q", "-m", "odd folder");
+        const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+        rmSync(at(".gitattributes"));
+        writeFileSync(at("x.sh"), "one\r\ntwo\n");
+        const staged = value(await git.stageTree(repo, base, [])) as { kind: string };
+        expect(staged.kind).toBe("ignored-attributes");
+      });
+
+      linux("still stages such a folder when it holds no .gitattributes", SLOW, async () => {
+        const base = await baseWithAttributes();
+        mkdirSync(at());
+        writeFileSync(at("x.sh"), "one\r\ntwo\n");
+        expect(value(await git.stageTree(repo, base, [])).kind).toBe("staged");
+      });
+    });
+
     it("a modified tracked .gitattributes and a new untracked one still apply", SLOW, async () => {
       const base = await baseWithAttributes();
       write(join(repo, ".gitattributes"), "*.sh text\n*.bat text\n");

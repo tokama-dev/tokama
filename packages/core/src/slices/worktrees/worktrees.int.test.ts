@@ -434,6 +434,19 @@ describe("stageItem stages into a new index built from the base tree", () => {
     expect(await changed()).toEqual(["src/lib.txt", "test/lib.test.txt"]);
   });
 
+  it("keeps a .gitattributes that setup wrote in the change, at the root and in a folder, so Finish applies what staging applied", SLOW, async () => {
+    const { path, base } = await worktreeWithFolders();
+    writeFileSync(join(path, ".gitattributes"), "*.txt -text\n");
+    mkdirSync(join(path, "src", "deep"), { recursive: true });
+    writeFileSync(join(path, "src", "deep", ".gitattributes"), "*.txt eol=crlf\n");
+    writeFileSync(join(path, "setup.out"), "out\n");
+    const left = value(await git.diffTreeRaw(path, base, value(await stageItem(git, path, base))));
+    const setupFiles = new Map(left.filter((c) => c.path !== "src/lib.txt").map((c) => [c.path, { mode: c.newMode, blob: c.newBlob }]));
+    expect([...setupFiles.keys()].sort()).toEqual([".gitattributes", "setup.out", "src/deep/.gitattributes"]);
+    const changed = value(await git.diffTreeRaw(path, base, value(await stageItem(git, path, base, new Set(), setupFiles)))).map((c) => c.path);
+    expect(changed).toEqual([".gitattributes", "src/deep/.gitattributes", "src/lib.txt"]);
+  });
+
   it("stages the disk content of a file whose index entry matches its stat data (same second, same size, old mtime put back)", SLOW, async () => {
     const { path, base } = await worktreeWithFolders();
     // The refresh and the write below must share one second: git compares ctime to the second.

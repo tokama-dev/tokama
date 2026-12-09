@@ -998,6 +998,38 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     return ok({ links, folders: foldersOf(paths), attributes });
   }
 
+  /**
+   * Whether the folder of a listed `.gitattributes` name holds one on disk, for a name with U+FFFD in it. The listing is decoded as
+   * UTF-8, so a folder named with bytes that are not UTF-8 reads back with U+FFFD, and `lstat` of that name finds nothing. Each
+   * segment with U+FFFD is matched to the raw entries of its parent that decode to it (more than one can), and the raw name is asked.
+   */
+  async function holdsRawAttributes(repo: string, name: string): Promise<boolean | GitError> {
+    const absent = (cause: unknown) => hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR");
+    try {
+      let dirs: Buffer[] = [Buffer.from(repo)];
+      for (const segment of name.split("/").slice(0, -1)) {
+        if (!segment.includes("�")) {
+          dirs = dirs.map((dir) => Buffer.concat([dir, Buffer.from(`/${segment}`)]));
+          continue;
+        }
+        const next: Buffer[] = [];
+        for (const dir of dirs) {
+          for (const entry of await readdir(dir, { encoding: "buffer" })) {
+            if (entry.toString("utf8") === segment) next.push(Buffer.concat([dir, Buffer.from("/"), entry]));
+          }
+        }
+        dirs = next;
+      }
+      for (const dir of dirs) {
+        if (await lstat(Buffer.concat([dir, Buffer.from("/.gitattributes")])).then(() => true, (cause: unknown) => (absent(cause) ? false : Promise.reject(cause)))) return true;
+      }
+      return false;
+    } catch (cause) {
+      if (hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR")) return false;
+      return { reason: "failed", args: ["lstat"], exitCode: null, message: `cannot read ${name}: ${cause instanceof Error ? cause.message : String(cause)}` };
+    }
+  }
+
   /** The name a folder holds for `.gitattributes` on disk, which differs in case on a disk that ignores it. */
   async function spelledOnDisk(repo: string, name: string): Promise<string> {
     const slash = name.lastIndexOf("/");
@@ -1024,6 +1056,8 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     const names = [...foldersOf(untracked, new Set(base.folders))].map((folder) => (folder === "" ? ".gitattributes" : `${folder}/.gitattributes`));
     /** Whether git reads this name differently at the two moments: "no" when absent or the same, an error when it cannot be read. */
     const differs = async (name: string): Promise<boolean | GitError> => {
+      // A folder not named in UTF-8: its name cannot be asked as a string, and any `.gitattributes` it holds is refused, tracked or not.
+      if (name.includes("�")) return holdsRawAttributes(repo, name);
       const path = join(repo, ...name.split("/"));
       try {
         const info = await lstat(path);
@@ -1407,6 +1441,9 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
         const links = listing.value.links;
         // A tracked `.gitattributes` that the worktree lacks: while `add -A` stages an earlier path, git reads the scratch index's copy of it and keeps those attributes for the rest of the run, though the tree will not hold the file. It leaves the index first.
         const gone: string[] = [];
+        // One in a folder not named in UTF-8 cannot be taken out: `update-index` gets the name decoded with U+FFFD, finds no such entry, and exits 0. It is refused whether the worktree has it or not.
+        const undecodable = [...listing.value.attributes.keys()].filter((name) => name.includes("�") && !skipWorktree.includes(name));
+        if (undecodable.length > 0) return ok({ kind: "ignored-attributes", paths: undecodable });
         for (const name of listing.value.attributes.keys()) {
           if (skipWorktree.includes(name)) continue;
           const kept = await lstat(join(repo, ...name.split("/"))).then(

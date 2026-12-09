@@ -179,6 +179,8 @@ async function withoutSetupFiles(git: Git, worktreePath: string, baseCommit: str
   if (!changes.ok) return gitFailure(changes.error);
   const theirs = changes.value.filter((c) => {
     const wrote = setupFiles.get(c.path);
+    // A `.gitattributes` that setup wrote stays in the change: `add` read it from the worktree, so a base copy put back here would make Finish apply other attributes than staging did.
+    if (c.path.slice(c.path.lastIndexOf("/") + 1).toLowerCase() === ".gitattributes") return false;
     return wrote !== undefined && wrote.blob === c.newBlob && wrote.mode === c.newMode;
   });
   if (theirs.length === 0) return ok(tree);
