@@ -129,6 +129,19 @@ describe("flags of a real change", () => {
     expect(summary.touches?.some((touch) => touch.kind === "migrations") ?? false).toBe(node);
   });
 
+  it("reads the kind of repo through the view of diffTreeChecked, the way the card does", SLOW, async () => {
+    write(join(repo, "prisma/schema.prisma"), "model A {}\n");
+    const tree = await stagedTree();
+    const checked = value(
+      await git.diffTreeChecked(repo, base, tree, async (view) => {
+        const entries = value(await view.diffFiles(repo, base, tree));
+        return summarizeChange(view, repo, base, entries, tree);
+      }),
+    );
+    expect(checked.forged).toEqual([]);
+    expect(checked.read?.touches).toContainEqual({ kind: "migrations", files: 1 });
+  });
+
   it("is an empty list for a change with nothing to flag", SLOW, async () => {
     write(join(repo, "src/total.ts"), "export const total = 3;\n");
     const tree = await stagedTree();
