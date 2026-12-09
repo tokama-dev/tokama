@@ -268,6 +268,81 @@ describe("differingFiles", () => {
       });
     });
 
+    describe("mixed line ends where git leaves the blob as it is", () => {
+      const mixedBlob = "a\r\nb\nc\n";
+      /** What a forger writes: the blob with CR before each lone LF, which only eol=crlf makes git write. */
+      const converted = "a\r\nb\r\nc\r\n";
+      const setup = async (attributes: string | null): Promise<[string, string]> => {
+        const base = attributes === null ? await plain("rev-parse", "HEAD") : await commit({ ".gitattributes": attributes });
+        return [base, await commitRaw({ "mixed.txt": await rawBlob(mixedBlob) })];
+      };
+
+      it("takes the file git wrote, unchanged, as equal, and names the converted copy, with no attribute", SLOW, async () => {
+        const [base, third] = await setup(null);
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(mixedBlob);
+        expect(await differ(base, third)).toEqual([]);
+        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("names the converted copy under text=auto with eol=crlf, which leaves a mixed blob as it is", SLOW, async () => {
+        const [base, third] = await setup("* text=auto eol=crlf\n");
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(mixedBlob);
+        expect(await differ(base, third)).toEqual([]);
+        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("names the converted copy under core.autocrlf=true", SLOW, async () => {
+        await plain("config", "core.autocrlf", "true");
+        const [base, third] = await setup(null);
+        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("names the converted copy under core.eol=crlf with text", SLOW, async () => {
+        await plain("config", "core.eol", "crlf");
+        const [base, third] = await setup("* text\n");
+        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(await differ(base, third)).toEqual(["mixed.txt"]);
+      });
+
+      it("does not excuse the converted file when the same move changes a .gitattributes, as the attributes in the checkout are then not to be trusted", SLOW, async () => {
+        const before = await plain("rev-parse", "HEAD");
+        const third = await commitRaw({ ".gitattributes": await rawBlob("* text eol=crlf\n"), "mixed.txt": await rawBlob(mixedBlob) });
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(converted);
+        expect(await differ(before, third)).toEqual(["mixed.txt"]);
+      });
+    });
+
+    describe("a file that git wrote unchanged after more than 20 converted files (core.autocrlf=true)", () => {
+      beforeEach(async () => {
+        await plain("config", "core.autocrlf", "true");
+      });
+      const lines = async (count: number, text: (at: number) => string, prefix: string): Promise<Record<string, string>> => {
+        const entries: Record<string, string> = {};
+        for (let at = 0; at < count; at += 1) entries[`${prefix}${String(at).padStart(2, "0")}.txt`] = await rawBlob(text(at));
+        return entries;
+      };
+
+      it("takes a blob with mixed line ends, which git writes as it is, as equal", SLOW, async () => {
+        const third = await commitRaw({ ...(await lines(25, (at) => `line ${at}\n`, "a")), "z-mixed.txt": await rawBlob("a\r\nb\n") });
+        expect(readFileSync(join(repo, "a00.txt"), "latin1")).toBe("line 0\r\n");
+        expect(readFileSync(join(repo, "z-mixed.txt"), "latin1")).toBe("a\r\nb\n");
+        expect(await differ(second, third)).toEqual([]);
+        writeFileSync(join(repo, "z-mixed.txt"), "forged\r\n");
+        expect(await differ(second, third)).toEqual(["z-mixed.txt"]);
+      });
+
+      it("takes more than 20 blobs with CRLF in every line as equal", SLOW, async () => {
+        const third = await commitRaw({ ...(await lines(25, (at) => `line ${at}\n`, "a")), ...(await lines(25, (at) => `crlf ${at}\r\n`, "z")) });
+        expect(readFileSync(join(repo, "z24.txt"), "latin1")).toBe("crlf 24\r\n");
+        expect(await differ(second, third)).toEqual([]);
+        writeFileSync(join(repo, "z24.txt"), "forged\r\n");
+        expect(await differ(second, third)).toEqual(["z24.txt"]);
+      });
+    });
+
     describe("core.autocrlf=true with many files", () => {
       let third: string;
       beforeEach(async () => {

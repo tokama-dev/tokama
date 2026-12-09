@@ -457,6 +457,11 @@ export interface Git {
    * line (it holds a line break or starts with a quote) has no entry. Paths relative to `repo`.
    */
   hashFiles(repo: string, paths: readonly string[]): Promise<GitResult<Map<string, string>>>;
+  /**
+   * `check-attr -z eol text`: the listed paths that git writes with CRLF for every line end: `eol` is `crlf` and `text` is set or
+   * not given (`text=auto` and `-text` leave a mixed blob as it is). Reads attribute files only.
+   */
+  eolCrlfPaths(repo: string, paths: readonly string[]): Promise<GitResult<string[]>>;
   /** `config --type=bool --get core.symlinks`: false when git writes a link as a plain file (a file system without links). Unset is true. */
   symlinksEnabled(repo: string): Promise<GitResult<boolean>>;
   /**
@@ -1363,6 +1368,20 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       const ids = out.value.split("\n").filter((line) => line !== "");
       if (ids.length !== sendable.length) return err({ reason: "failed", args: ["hash-object", "--stdin-paths"], exitCode: 0, message: "hash-object answered for another number of files" });
       return ok(new Map(sendable.map((path, at) => [path, ids[at]!])));
+    },
+    async eolCrlfPaths(repo, paths) {
+      if (paths.length === 0) return ok([]);
+      return map(git(repo, ["check-attr", "-z", "eol", "text", "--", ...paths]), (out) => {
+        const attrs = out.split("\0");
+        const seen = new Map<string, { eol?: string; text?: string }>();
+        for (let at = 0; at + 2 < attrs.length; at += 3) {
+          const found = seen.get(attrs[at]!) ?? {};
+          if (attrs[at + 1] === "eol") found.eol = attrs[at + 2]!;
+          else if (attrs[at + 1] === "text") found.text = attrs[at + 2]!;
+          seen.set(attrs[at]!, found);
+        }
+        return [...seen].flatMap(([path, found]) => (found.eol === "crlf" && (found.text === "set" || found.text === "unspecified") ? [path] : []));
+      });
     },
     async symlinksEnabled(repo) {
       const out = await git(repo, ["config", "--type=bool", "--get", "core.symlinks"]);

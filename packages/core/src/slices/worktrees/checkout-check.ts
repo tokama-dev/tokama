@@ -75,8 +75,10 @@ const withCrlf = (blob: Buffer): Buffer => Buffer.from(blob.toString("latin1").r
  *   a program), unless a `.gitattributes` is among the differing files: the attributes in the checkout are then not to be trusted;
  * - the rest are hashed by `git hash-object`, which makes the same conversions in reverse (line ends, `ident`, `working-tree-encoding`);
  * - two paths that differ only in case and are one file on disk (a case-insensitive file system) hold the blob of either;
- * - a blob that holds CRLF and a lone LF is written with all lines CRLF under `eol=crlf`, which no reverse conversion undoes: the
- *   blob is read, hashed in Node (a forged copy does not hash to its id) and converted the same way.
+ * - a blob that holds CRLF and a lone LF is written with all lines CRLF under `eol=crlf` (with `text` set or not given), which no
+ *   reverse conversion undoes: for a path with those attributes, and only when no `.gitattributes` differs, the blob is read,
+ *   hashed in Node (a forged copy does not hash to its id) and converted the same way;
+ * - a file that skipped the Node hash and is byte-equal to its blob (git writes a blob with CRLF unchanged) is equal.
  * When most files differ in Node only because of a conversion, the files after the first few go to `git hash-object` unhashed.
  * A file that cannot be read is listed apart, not thrown: the merge is done when this runs.
  */
@@ -123,8 +125,16 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
     return false;
   };
   let mixed = 0;
-  /** True when the file is the blob of `entry` as git writes it under `eol=crlf`. */
-  const holdsCrlf = async (entry: Entry): Promise<boolean> => {
+  /** The paths that git writes with CRLF for each line end, asked once, and only when the attributes in the checkout can be trusted. */
+  let crlfPaths: Promise<Set<string>> | undefined;
+  let attributesTrusted = false;
+  const writtenCrlf = (paths: readonly string[]): Promise<Set<string>> => {
+    crlfPaths ??= attributesTrusted ? git.eolCrlfPaths(repoPath, paths).then((found) => new Set(found.ok ? found.value : [])) : Promise.resolve(new Set<string>());
+    return crlfPaths;
+  };
+  /** True when the file is the blob of `entry` as git writes it under `eol=crlf`; no other setting makes git write a mixed blob that way. */
+  const holdsCrlf = async (entry: Entry, candidates: readonly string[]): Promise<boolean> => {
+    if (!(await writtenCrlf(candidates)).has(entry.path)) return false;
     if (mixed >= MIXED_FILES) return false;
     mixed += 1;
     const blob = await git.verifiedBlob(repoPath, entry.id, MIXED_BYTES);
@@ -147,7 +157,8 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
       if (enabled.ok && !enabled.value) rest = rest.filter((entry) => entry.held !== "linkText");
     }
     if (rest.length === 0) return [];
-    if (!rest.some((entry) => basename(entry.path) === ".gitattributes")) {
+    attributesTrusted = !rest.some((entry) => basename(entry.path) === ".gitattributes");
+    if (attributesTrusted) {
       const filtered = await git.filteredPaths(repoPath, rest.map((entry) => entry.path));
       const skip = new Set(filtered.ok ? filtered.value : []);
       rest = rest.filter((entry) => !skip.has(entry.path));
@@ -177,7 +188,9 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
       }
       const got = hashed.value.get(entry.path);
       if (got === entry.id) continue;
-      if (got !== undefined && ((await holdsSibling(entry, got)) || (await holdsCrlf(entry)))) continue;
+      // hash-object turns CRLF into LF, so a file that git wrote unchanged from a blob with CRLF has another id there: compare it raw.
+      if (entry.held === "unchecked" && (await holds(join(repoPath, entry.path), entry.mode, entry.id, true).catch(() => "differs")) === "same") continue;
+      if (got !== undefined && ((await holdsSibling(entry, got)) || (await holdsCrlf(entry, files.map((file) => file.path))))) continue;
       reported.push(entry.path);
     }
     return reported;
