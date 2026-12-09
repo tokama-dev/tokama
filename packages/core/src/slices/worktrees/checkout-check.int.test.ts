@@ -1,12 +1,24 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import { differingFiles } from "./checkout-check.js";
 
 const SLOW = { timeout: 30_000 };
+
+/** Whether the file system of the temporary folder treats two names that differ only in case as one file (the default on macOS). */
+const caseInsensitive = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "tokama-case-probe-"));
+  try {
+    writeFileSync(join(probe, "probe.txt"), "");
+    return existsSync(join(probe, "PROBE.TXT"));
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
 
 let root: string;
 let repo: string;
@@ -147,6 +159,140 @@ describe("differingFiles", () => {
       expect(await differ(second, third)).toEqual([]);
       writeFileSync(join(repo, "x.u16"), Buffer.from("forged\n", "utf16le"));
       expect(await differ(second, third)).toEqual(["x.u16"]);
+    });
+  });
+
+  describe("a file that git writes other than the blob holds", () => {
+    /** Stores the bytes as a blob exactly as given (no line-end or attribute conversion) and returns its id. */
+    async function rawBlob(content: string): Promise<string> {
+      writeFileSync(join(root, "blob"), content);
+      return plain("hash-object", "-w", "--no-filters", join(root, "blob"));
+    }
+    /** Commits blobs that are put in the index as they are, then lets git write them: the checkout goes to `before` and back. */
+    async function commitRaw(entries: Record<string, string>): Promise<string> {
+      const before = await plain("rev-parse", "HEAD");
+      for (const [path, id] of Object.entries(entries)) await plain("update-index", "--add", "--cacheinfo", `100644,${id},${path}`);
+      await plain("commit", "-q", "-m", "raw");
+      const after = await plain("rev-parse", "HEAD");
+      await plain("checkout", "-q", before);
+      await plain("checkout", "-q", after);
+      return after;
+    }
+
+    describe("core.symlinks=false", () => {
+      beforeEach(async () => {
+        await plain("checkout", "-q", first);
+        await plain("config", "core.symlinks", "false");
+        await plain("checkout", "-q", second);
+      });
+
+      it("takes a link that git wrote as a file with the link's text as equal, and other text as different", SLOW, async () => {
+        expect(lstatSync(join(repo, "link")).isFile()).toBe(true);
+        expect(readFileSync(join(repo, "link"), "utf8")).toBe("a.txt");
+        expect(await check()).toEqual({ differing: [], unreadable: [] });
+        writeFileSync(join(repo, "link"), "../elsewhere");
+        expect(await differ()).toEqual(["link"]);
+      });
+
+      it("names a link that is a real link holding other content, and a link that is gone", SLOW, async () => {
+        unlinkSync(join(repo, "link"));
+        symlinkSync("../elsewhere", join(repo, "link"));
+        expect(await differ()).toEqual(["link"]);
+        unlinkSync(join(repo, "link"));
+        expect(await differ()).toEqual(["link"]);
+      });
+    });
+
+    it("names a link that is a file with the link's text when links are written as links", SLOW, async () => {
+      unlinkSync(join(repo, "link"));
+      writeFileSync(join(repo, "link"), "a.txt");
+      expect(await differ()).toEqual(["link"]);
+    });
+
+    describe("paths that differ only in case", () => {
+      // `add` cannot make two such paths on a case-insensitive file system, so the index is written directly.
+      async function collide(): Promise<string> {
+        await plain("config", "core.ignorecase", "false");
+        return commitRaw({ "Case.txt": await rawBlob("upper\n"), "case.txt": await rawBlob("lower\n") });
+      }
+
+      it("takes the one file of two paths as equal when it holds either blob, and other content as different", SLOW, async (context) => {
+        if (!caseInsensitive) context.skip("the file system of the temporary folder is case-sensitive");
+        const third = await collide();
+        expect(readdirSync(repo).filter((name) => name.toLowerCase() === "case.txt")).toHaveLength(1);
+        expect(await differ(second, third)).toEqual([]);
+        writeFileSync(join(repo, "Case.txt"), "forged\n");
+        expect(await differ(second, third)).toEqual(["Case.txt", "case.txt"]);
+      });
+
+      it("names a file that holds the blob of the other path when the two are two files", SLOW, async (context) => {
+        if (caseInsensitive) context.skip("the file system of the temporary folder is case-insensitive");
+        const third = await collide();
+        expect(await differ(second, third)).toEqual([]);
+        writeFileSync(join(repo, "Case.txt"), "lower\n");
+        expect(await differ(second, third)).toEqual(["Case.txt"]);
+      });
+    });
+
+    describe("mixed line ends under eol=crlf", () => {
+      let crlf: string;
+      let third: string;
+      let blob: string;
+      beforeEach(async () => {
+        crlf = await commit({ ".gitattributes": "* text eol=crlf\n" });
+        blob = await rawBlob("a\r\nb\nc\n");
+        expect(await plain("cat-file", "-s", blob)).toBe("7");
+        third = await commitRaw({ "mixed.txt": blob });
+      });
+
+      it("takes the file git wrote, with all lines CRLF, as equal", SLOW, async () => {
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe("a\r\nb\r\nc\r\n");
+        expect(await differ(crlf, third)).toEqual([]);
+      });
+
+      it("names a file that holds other content, also with CRLF lines", SLOW, async () => {
+        for (const forged of ["forged\r\n", "a\r\nb\r\nc\r\nmore\r\n", "a\nb\nc\n"]) {
+          writeFileSync(join(repo, "mixed.txt"), forged);
+          expect(await differ(crlf, third)).toEqual(["mixed.txt"]);
+        }
+      });
+
+      it("names a file when the object behind the blob id is forged, whatever the file holds", SLOW, async () => {
+        // The loose object of the blob holds other bytes, and the file is what git writes from them: the bytes do not hash to the id, so nothing excuses the file.
+        const object = join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+        const bytes = Buffer.from("x\r\ny\nz\n");
+        chmodSync(object, 0o644);
+        writeFileSync(object, deflateSync(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])));
+        writeFileSync(join(repo, "mixed.txt"), "x\r\ny\r\nz\r\n");
+        expect(await differ(crlf, third)).toEqual(["mixed.txt"]);
+      });
+    });
+
+    describe("core.autocrlf=true with many files", () => {
+      let third: string;
+      beforeEach(async () => {
+        await plain("config", "core.autocrlf", "true");
+        const files: Record<string, string> = { "bulk/z-forged.txt": "z\n", "bulk/z-late.txt": "late\n" };
+        for (let at = 0; at < 30; at += 1) files[`bulk/f${String(at).padStart(2, "0")}.txt`] = `line ${at}\n`;
+        third = await commit(files);
+        await plain("checkout", "-q", first);
+        await plain("checkout", "-q", third);
+      });
+
+      it("finds nothing when git wrote every file with CRLF, and names a forged one", SLOW, async () => {
+        expect(readFileSync(join(repo, "bulk", "f00.txt"), "latin1")).toBe("line 0\r\n");
+        expect(await differ(second, third)).toEqual([]);
+        writeFileSync(join(repo, "bulk", "z-forged.txt"), "forged\r\n");
+        expect(await differ(second, third)).toEqual(["bulk/z-forged.txt"]);
+      });
+
+      it("lists a file that cannot be read apart and still checks the others", SLOW, async () => {
+        if (process.getuid?.() === 0) return;
+        writeFileSync(join(repo, "bulk", "z-forged.txt"), "forged\r\n");
+        chmodSync(join(repo, "bulk", "z-late.txt"), 0o000);
+        expect(await check(second, third)).toEqual({ differing: ["bulk/z-forged.txt"], unreadable: ["bulk/z-late.txt"] });
+        chmodSync(join(repo, "bulk", "z-late.txt"), 0o644);
+      });
     });
   });
 
