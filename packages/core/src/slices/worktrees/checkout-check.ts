@@ -132,7 +132,7 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
     crlfPaths ??= attributesTrusted ? git.eolCrlfPaths(repoPath, paths).then((found) => new Set(found.ok ? found.value : [])) : Promise.resolve(new Set<string>());
     return crlfPaths;
   };
-  /** True when the file is the blob of `entry` as git writes it under `eol=crlf`; no other setting makes git write a mixed blob that way. */
+  /** True when the file is the blob of `entry` as git writes it under `eol=crlf`. `* text` with `core.eol=crlf` or `core.autocrlf=true` writes CRLF too; those cases still warn by design for now. */
   const holdsCrlf = async (entry: Entry, candidates: readonly string[]): Promise<boolean> => {
     if (!(await writtenCrlf(candidates)).has(entry.path)) return false;
     if (mixed >= MIXED_FILES) return false;
@@ -190,7 +190,7 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
       if (got === entry.id) continue;
       // hash-object turns CRLF into LF, so a file that git wrote unchanged from a blob with CRLF has another id there: compare it raw.
       if (entry.held === "unchecked" && (await holds(join(repoPath, entry.path), entry.mode, entry.id, true).catch(() => "differs")) === "same") continue;
-      if (got !== undefined && ((await holdsSibling(entry, got)) || (await holdsCrlf(entry, files.map((file) => file.path))))) continue;
+      if (got !== undefined && ((await holdsSibling(entry, got)) || (await holdsCrlf(entry, files.filter((file) => hashed.value.get(file.path) !== file.id).map((file) => file.path))))) continue;
       reported.push(entry.path);
     }
     return reported;

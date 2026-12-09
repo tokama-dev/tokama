@@ -300,10 +300,11 @@ describe("differingFiles", () => {
         expect(await differ(base, third)).toEqual(["mixed.txt"]);
       });
 
-      it("names the converted copy under core.eol=crlf with text", SLOW, async () => {
+      // Known false warning: git itself writes this file, but only `eol=crlf` is excused for now.
+      it("still reports the file that git wrote with CRLF under `* text` and core.eol=crlf", SLOW, async () => {
         await plain("config", "core.eol", "crlf");
         const [base, third] = await setup("* text\n");
-        writeFileSync(join(repo, "mixed.txt"), converted);
+        expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(converted);
         expect(await differ(base, third)).toEqual(["mixed.txt"]);
       });
 
