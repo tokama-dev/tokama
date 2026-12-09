@@ -8,7 +8,7 @@ import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-fil
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
 import { DIFF_LIMITS } from "../schemas/diff.js";
-import { commitParents, forgedObjects, planCommits, planMerge, planObjects, planWritten, readObjects, TREE_MODE, type ForgedObject, type ObjectPlan, type ObjectReading } from "./objects.js";
+import { blobHasher, commitParents, forgedObjects, planCommits, planMerge, planObjects, planWritten, readObjects, TREE_MODE, type ForgedObject, type ObjectPlan, type ObjectReading } from "./objects.js";
 
 // A repo's config, hooks and attributes may be written by an agent or come from a cloned repo.
 // None of them may make Tokama's own git calls run code. Every call gets these settings:
@@ -457,6 +457,18 @@ export interface Git {
    * line (it holds a line break or starts with a quote) has no entry. Paths relative to `repo`.
    */
   hashFiles(repo: string, paths: readonly string[]): Promise<GitResult<Map<string, string>>>;
+  /**
+   * `check-attr -z eol text`: the listed paths that git writes with CRLF for every line end: `eol` is `crlf` and `text` is set or
+   * not given (`text=auto` and `-text` leave a mixed blob as it is). Reads attribute files only.
+   */
+  eolCrlfPaths(repo: string, paths: readonly string[]): Promise<GitResult<string[]>>;
+  /** `config --type=bool --get core.symlinks`: false when git writes a link as a plain file (a file system without links). Unset is true. */
+  symlinksEnabled(repo: string): Promise<GitResult<boolean>>;
+  /**
+   * `cat-file blob <id>`, hashed in Node: the bytes of the blob, or undefined when they do not hash to `id` or are longer than
+   * `maxBytes`. git does not check an object against its id when it reads it, so a forged copy comes back as undefined.
+   */
+  verifiedBlob(repo: string, id: string, maxBytes: number): Promise<GitResult<Buffer | undefined>>;
   /**
    * Whether `descendant` is a commit that reaches `ancestor` through parent lines that were hashed. `rev-list --ancestry-path
    * <ancestor>..<descendant>` names the commits between them, each is hashed to its id with one `cat-file --batch`, and the
@@ -1356,6 +1368,44 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       const ids = out.value.split("\n").filter((line) => line !== "");
       if (ids.length !== sendable.length) return err({ reason: "failed", args: ["hash-object", "--stdin-paths"], exitCode: 0, message: "hash-object answered for another number of files" });
       return ok(new Map(sendable.map((path, at) => [path, ids[at]!])));
+    },
+    async eolCrlfPaths(repo, paths) {
+      if (paths.length === 0) return ok([]);
+      return map(git(repo, ["check-attr", "-z", "eol", "text", "--", ...paths]), (out) => {
+        const attrs = out.split("\0");
+        const seen = new Map<string, { eol?: string; text?: string }>();
+        for (let at = 0; at + 2 < attrs.length; at += 3) {
+          const found = seen.get(attrs[at]!) ?? {};
+          if (attrs[at + 1] === "eol") found.eol = attrs[at + 2]!;
+          else if (attrs[at + 1] === "text") found.text = attrs[at + 2]!;
+          seen.set(attrs[at]!, found);
+        }
+        return [...seen].flatMap(([path, found]) => (found.eol === "crlf" && (found.text === "set" || found.text === "unspecified") ? [path] : []));
+      });
+    },
+    async symlinksEnabled(repo) {
+      const out = await git(repo, ["config", "--type=bool", "--get", "core.symlinks"]);
+      // Exit 1: the key is not set, which means links are written as links.
+      if (!out.ok && out.error.reason === "failed" && out.error.exitCode === 1) return ok(true);
+      return map(Promise.resolve(out), (value) => value.trim() !== "false");
+    },
+    async verifiedBlob(repo, id, maxBytes) {
+      const args = ["cat-file", "blob", id];
+      const refused = refuseOption(args, id);
+      if (refused !== undefined) return refused;
+      const read: { blob?: Buffer } = {};
+      const asked = await gitCapped(repo, args, 0, {}, undefined, async (file) => {
+        try {
+          if ((await lstat(file)).size <= maxBytes) {
+            const bytes = await readFile(file);
+            if (blobHasher(id, bytes.length).update(bytes).digest("hex") === id) read.blob = bytes;
+          }
+        } catch {
+          // No bytes: the caller sees undefined.
+        }
+        return { text: "", cut: false };
+      });
+      return asked.ok ? ok(read.blob) : asked;
     },
     async ancestryProven(repo, ancestor, descendant) {
       if (ancestor === descendant) return ok({ kind: "proved" });
