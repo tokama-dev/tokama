@@ -136,6 +136,40 @@ describe("differingFiles", () => {
     chmodSync(join(repo, "a.txt"), 0o644);
   });
 
+  // Names that are not UTF-8 can only be made on Linux (macOS refuses them).
+  describe.skipIf(process.platform === "darwin")("names that are not UTF-8", () => {
+    const rawPath = (...parts: (string | number[])[]) => Buffer.concat(parts.map((part, at) => Buffer.concat([Buffer.from(at === 0 ? `${repo}/` : "/"), Buffer.from(part)])));
+    /** Commits `ff/x.sh` and `fe/y.txt` (the two folders both read as U+FFFD) and returns the commit before. */
+    async function commitRaw(): Promise<string> {
+      const before = second;
+      for (const [dir, file, text] of [[0xff, "x.sh", "run\n"], [0xfe, "y.txt", "y\n"]] as const) {
+        mkdirSync(rawPath([dir]));
+        writeFileSync(rawPath([dir], file), text);
+      }
+      await plain("add", "-A");
+      await plain("commit", "-q", "-m", "raw names");
+      return before;
+    }
+
+    it("finds nothing when the checkout holds what the move wrote", SLOW, async () => {
+      const before = await commitRaw();
+      expect(await check(before, await plain("rev-parse", "HEAD"))).toEqual({ differing: [], unreadable: [] });
+    });
+
+    it("warns for a forged file under such a name, a file that is gone, and a name that only reads the same", SLOW, async () => {
+      const before = await commitRaw();
+      const to = await plain("rev-parse", "HEAD");
+      writeFileSync(rawPath([0xff], "x.sh"), "forged\n");
+      expect((await check(before, to)).unreadable).toEqual(["�/x.sh"]);
+      writeFileSync(rawPath([0xff], "x.sh"), "run\n");
+      // `fe/x.sh` holds the right bytes, but the file the tree names is `ff/x.sh`, which is gone.
+      mkdirSync(rawPath([0xfe]), { recursive: true });
+      writeFileSync(rawPath([0xfe], "x.sh"), "run\n");
+      unlinkSync(rawPath([0xff], "x.sh"));
+      expect((await check(before, to)).unreadable).toEqual(["�/x.sh"]);
+    });
+  });
+
   describe("line ends and rewrites that git makes", () => {
     it("takes a text file written with CRLF as equal, also when the blob holds mixed line ends", SLOW, async () => {
       await plain("config", "core.autocrlf", "true");

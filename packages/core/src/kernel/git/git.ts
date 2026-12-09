@@ -212,7 +212,10 @@ export interface NumstatEntry {
 
 /** One entry of `git diff-tree --raw`: a path that differs between two trees. */
 export interface TreeChange {
+  /** The path as UTF-8; a name with bytes that are not UTF-8 reads back with U+FFFD in them. */
   readonly path: string;
+  /** The exact bytes of the path, set only when `path` lost some (U+FFFD in place of bytes that are not UTF-8). */
+  readonly raw?: Buffer;
   /** A added, D deleted, M modified, T type changed. */
   readonly status: string;
   /** "000000" and null blob on the side where the path does not exist. */
@@ -344,7 +347,7 @@ export interface Git {
   skipWorktreePaths(repo: string): Promise<GitResult<string[]>>;
   /** `diff --cached --numstat -z --no-renames`. */
   diffCachedNumstat(repo: string): Promise<GitResult<NumstatEntry[]>>;
-  /** `diff-tree -r -z --raw --no-abbrev --no-renames <from> <to>`: every path that differs, with blob ids. */
+  /** `diff-tree -r -z --raw --no-abbrev --no-renames <from> <to>`: every path that differs, with blob ids. `raw` holds the bytes of a path that is not UTF-8. */
   diffTreeRaw(repo: string, from: string, to: string): Promise<GitResult<TreeChange[]>>;
   /**
    * `diffTreeRaw` for the commit `from` and the tree `to`, and a check that every object the diff
@@ -1343,7 +1346,21 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       map(git(repo, ["diff", "--cached", "--numstat", "-z", "--no-renames", ...DIFF_SAFE]), parseNumstat),
     async diffTreeRaw(repo, from, to) {
       const args = ["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", WITH_SUBMODULES, from, to, "--"];
-      return refuseOption(args, from, to) ?? map(git(repo, args), parseDiffTreeRaw);
+      const refused = refuseOption(args, from, to);
+      if (refused !== undefined) return refused;
+      // Read as latin1 (one char per byte) so that a path keeps its exact bytes; the fields before the path are ASCII.
+      let unread: unknown;
+      const listed = await gitCapped(repo, args, Infinity, {}, undefined, async (file) => {
+        try {
+          return { text: (await readFile(file)).toString("latin1"), cut: false };
+        } catch (cause) {
+          unread = cause;
+          return { text: "", cut: false };
+        }
+      });
+      if (!listed.ok) return listed;
+      if (unread !== undefined) return err({ reason: "failed", args, exitCode: 0, message: `cannot read the listing: ${unread instanceof Error ? unread.message : String(unread)}` });
+      return ok(parseDiffTreeRaw(listed.value.text, true));
     },
     async diffTreeChecked<T>(repo: string, from: string, to: string, readView?: (view: GitView) => Promise<T>) {
       // `-t` lists the trees on the way too; the changes a caller sees are the files, as `diffTreeRaw` lists them.
@@ -2224,15 +2241,19 @@ export function parseNumstatRenames(out: string): NumstatEntry[] {
 const NO_BLOB = /^0+$/;
 
 /** Parses `diff-tree -r -z --raw`: `:<mode> <mode> <blob> <blob> <status>` then the path, NUL-separated. */
-export function parseDiffTreeRaw(out: string): TreeChange[] {
+export function parseDiffTreeRaw(out: string, latin1 = false): TreeChange[] {
   const fields = out.split("\0");
   const changes: TreeChange[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const meta = fields[i]!;
     if (!meta.startsWith(":")) continue;
     const [oldMode = "", newMode = "", oldBlob = "", newBlob = "", status = ""] = meta.slice(1).split(" ");
+    // With `latin1` each char of the field is one byte of the name.
+    const bytes = latin1 ? Buffer.from(fields[i + 1]!, "latin1") : undefined;
+    const path = bytes === undefined ? fields[i + 1]! : bytes.toString("utf8");
     changes.push({
-      path: fields[i + 1]!,
+      path,
+      ...(bytes !== undefined && !bytes.equals(Buffer.from(path)) && { raw: bytes }),
       status: status.slice(0, 1),
       oldMode,
       newMode,
