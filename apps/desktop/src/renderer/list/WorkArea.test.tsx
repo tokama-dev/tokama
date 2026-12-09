@@ -332,6 +332,26 @@ describe("long work list", () => {
     expect(titles()[0]).toBe(running.title);
   });
 
+  it("keeps a card that finishes in Done until the list brings it, with its focus", async () => {
+    const fake = await mount(fakeBridge(CONNECTED));
+    await click($$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === "Emergency investigator"));
+    await click($$('[aria-label="Layout"] button').find((el) => el.textContent?.includes("Board")));
+    await click(segment("All"));
+    const card = () => $(`.card[data-item-id="${ITEMS.working.id}"]`) as HTMLElement | null;
+    const column = () => card()?.closest(".column")?.querySelector(".column-name")?.textContent;
+    expect(column()).not.toBe("Done");
+    card()!.focus();
+    await act(async () => card()!.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    await fake.pushItem({ ...(ITEMS.working as ItemRecord), state: "done", createdAt: NOW - 60_000 });
+    // The item_list page is not in yet: the card is already in Done, never absent, and has the focus.
+    expect(column()).toBe("Done");
+    expect(document.activeElement).toBe(card());
+    await wait(REFRESH_DELAY_MS + 50);
+    expect(column()).toBe("Done");
+    expect($$(`.card[data-item-id="${ITEMS.working.id}"]`)).toHaveLength(1);
+    expect(document.activeElement).toBe(card());
+  });
+
   it("shows a group as loading while its first page is on its way, never the board's rows", async () => {
     let hold = true;
     const fake = fakeBridge(CONNECTED, { boardItems: [...items, ...history(120)], reply: (query) => (query.type === "item_list" && hold ? new Promise<Reply>(() => undefined) : undefined) });
