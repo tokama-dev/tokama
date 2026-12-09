@@ -119,7 +119,7 @@ import {
   removeReadCopy,
   buildDiff,
   stageItem,
-  SUBMODULE_FAILURE_MARKS,
+  SUBMODULE_CHANGED_MARK,
   treeDiff,
   worktreePath,
   worktreeSnapshot,
@@ -1309,17 +1309,31 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
-   * Takes the state of each submodule folder again, after commands that Tokama ran itself (the
-   * checks): what they wrote there is no agent's change. The stage before the checks has already
-   * compared the folders with the record, so an agent's change never gets into the new one.
+   * Takes the state of the submodule folders again (`only` those paths when given), after commands
+   * that Tokama ran itself (setup, the checks): what they wrote there is no agent's change. After
+   * the checks, the stage before them has already compared the folders with the record, so an
+   * agent's change never gets into the new one; before the stage, the caller passes the folders it
+   * found unchanged (`unchangedFolders`) and the agent's changes stay in the old record.
    */
-  const retakeSubmodules = async (itemId: ItemId, worktree: Worktree): Promise<Result<void, string>> => {
+  const retakeSubmodules = async (itemId: ItemId, worktree: Worktree, only?: ReadonlySet<string>): Promise<Result<void, string>> => {
     const known = await readSubmoduleFolders(itemPath(itemId, SUBMODULE_FOLDERS_FILE));
     if (known === undefined || known.size === 0) return ok(undefined);
+    const paths = [...known.keys()].filter((path) => only === undefined || only.has(path));
+    if (paths.length === 0) return ok(undefined);
+    const states = await git.submoduleStates(worktree.path, paths);
+    if (!states.ok) return err(states.error.message);
+    for (const { path, state } of states.value) known.set(path, state);
+    writeItemFile(itemId, SUBMODULE_FOLDERS_FILE, submoduleFoldersText([...known].map(([path, state]) => ({ path, state }))));
+    return ok(undefined);
+  };
+
+  /** The submodule folders that are as the record has them, so before a setup run nothing in them is an agent's change that setup could hide. */
+  const unchangedFolders = async (itemId: ItemId, worktree: Worktree): Promise<Result<Set<string>, string>> => {
+    const known = await readSubmoduleFolders(itemPath(itemId, SUBMODULE_FOLDERS_FILE));
+    if (known === undefined || known.size === 0) return ok(new Set());
     const states = await git.submoduleStates(worktree.path, [...known.keys()]);
     if (!states.ok) return err(states.error.message);
-    writeItemFile(itemId, SUBMODULE_FOLDERS_FILE, submoduleFoldersText(states.value));
-    return ok(undefined);
+    return ok(new Set(states.value.filter(({ path, state }) => known.get(path) === state).map(({ path }) => path)));
   };
 
   /**
@@ -1736,28 +1750,33 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return size.ok ? { text, cutFromBytes: size.value.totalBytes } : { text };
   };
 
-  /** The latest attempt that ended because its tree could not be staged for a submodule folder. */
-  const latestStageFailure = (item: StoredItem): { stepId: StepId; endedAt: number; detail: string } | undefined => {
-    let latest: { stepId: StepId; endedAt: number; detail: string } | undefined;
-    for (const step of item.steps) {
+  /**
+   * What the next attempt is told when the latest ended attempt of the item stopped because a
+   * submodule folder changed: the folder as the agent sees it (relative to the worktree) and what
+   * to do about it. Undefined when any attempt ended after it (an undone edit makes the text stale),
+   * or when its step is a reviewer step, which cannot act on it.
+   */
+  const stageFailureText = (ctx: Context): string | undefined => {
+    let latest: { stepId: StepId; endedAt: number; detail: string | undefined } | undefined;
+    for (const step of ctx.item.steps) {
       for (const attempt of step.attempts) {
-        const detail = attempt.detail;
-        if (attempt.result !== "run_failed" || attempt.endedAt === undefined || detail === undefined) continue;
-        if (!SUBMODULE_FAILURE_MARKS.some((mark) => detail.includes(mark))) continue;
-        if (latest === undefined || attempt.endedAt >= latest.endedAt) latest = { stepId: step.id, endedAt: attempt.endedAt, detail: detail.replace(/^Cannot (?:stage|discard)[^:]*: /, "") };
+        if (attempt.endedAt === undefined) continue;
+        if (latest === undefined || attempt.endedAt >= latest.endedAt) latest = { stepId: step.id, endedAt: attempt.endedAt, detail: attempt.result === "run_failed" ? attempt.detail : undefined };
       }
     }
-    return latest;
+    const detail = latest?.detail;
+    if (latest === undefined || detail === undefined || !detail.includes(SUBMODULE_CHANGED_MARK)) return undefined;
+    if (stepDef(ctx.workflow, latest.stepId).doneWhen === "reviewer approves") return undefined;
+    const folder = worktreeOf(ctx)?.folder;
+    const text = detail.replace(/^Cannot (?:stage|discard)[^:]*: /, "").replace(/, or Stop$/, ".");
+    return `Cannot stage the changes: ${folder === undefined ? text : text.replaceAll(`${folder}/`, "")}`;
   };
 
   const feedbackFor = async (ctx: Context): Promise<{ lastCheckOutput?: string; previousReply?: { text: string; cutFromBytes?: number }; feedback?: { fromStepId: StepId; text: string } } | undefined> => {
     const latest = latestJudged(ctx.item);
     // A step that could not be staged for a change in a submodule folder tells its next attempt why, as a failed check does: the engineer's Retry does not say it.
-    const stagedFailure = latestStageFailure(ctx.item);
-    if (stagedFailure !== undefined && (latest === undefined || stagedFailure.endedAt >= latest.attempt.endedAt!)) {
-      const text = `Cannot stage the changes: ${stagedFailure.detail}`;
-      return stepDef(ctx.workflow, stagedFailure.stepId).doneWhen === "reviewer approves" ? { feedback: { fromStepId: stagedFailure.stepId, text } } : { lastCheckOutput: text };
-    }
+    const stageFailure = stageFailureText(ctx);
+    if (stageFailure !== undefined) return { lastCheckOutput: stageFailure };
     if (latest === undefined) return undefined;
     if (latest.attempt.result === "passed") {
       const note = changesAsked(ctx.item, latest.step.id, latest.attempt);
@@ -2613,6 +2632,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // Only the `.git` pointer and the item branch are checked here. A change to the lockfile, package.json or the setup script is listed after setup, when the tree is staged.
       const before = await intact(ctx, worktree);
       if (before !== undefined) return stop(before);
+      // What setup writes in a submodule folder is no agent's change, even when it differs on each run: the folders the agent left alone are recorded again after it.
+      const untouched = await unchangedFolders(item.id, worktree);
+      if (!untouched.ok) return stop(fail(`Cannot read the submodule folders before setup: ${untouched.error}`));
       reportActivity(item, stepId, attempt, "tokama", commandActivity(setupCommand));
       const setupLog = nextSetupLog(item.id, dir);
       const setup = await runOne(runner, setupCommand, worktree.path, signal, itemPath(item.id, setupLog)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
@@ -2626,6 +2648,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // Before staging: a process setup left could still change the files.
       const setupSweep = sweepProblem(item.id, setup, { stepId, attempt, during: "setup", command: setupCommand });
       if (setupSweep !== undefined) return stop(fail(setupSweep));
+      const retaken = await retakeSubmodules(item.id, worktree, untouched.value);
+      if (!retaken.ok) return stop(fail(`Cannot read the submodule folders after setup: ${retaken.error}`));
       if (setup.outcome !== "passed") return { setupFailed: setup };
     }
     const tree = await stage(ctx.item.id, worktree);
@@ -2635,41 +2659,47 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
     const failures: CheckResult[] = [];
     if (commands.length > 0) lineLogOf(item.id, stepId, attempt).add({ by: "tokama", kind: "event", text: `Checks started · ${commands.length} command${commands.length === 1 ? "" : "s"}, run by Tokama`, ref: { tab: "checks", attempt, n: 1 } });
-    for (const [index, command] of commands.entries()) {
-      const outputFile = `${dir}/check-${index + 1}.log`;
-      reportActivity(item, stepId, attempt, "tokama", commandActivity(command));
-      const result = await runOne(runner, command, worktree.path, signal, itemPath(item.id, outputFile)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
-      if (signal.aborted) return stop(WAIT);
-      // The commands that ran so far: the later ones did not start.
-      const ran = commands.slice(0, index + 1);
-      const record = (passed: boolean) => append(item.id, [{ type: "check_result", stepId, attempt, command, exitCode: result.exitCode, passed, outputFile, durationMs: Math.max(0, Math.round(result.durationMs)) }]);
-      // The next check and the commit must not run beside a process this one left. The attempt records this check as failed, so the card does not tick it.
-      const checkSweep = sweepProblem(item.id, result, { stepId, attempt, during: "check", command });
-      if (checkSweep !== undefined) {
-        record(false);
-        return stop(fail(checkSweep, ran));
-      }
-      if (result.outcome === "refused" || result.outcome === "not-started") {
-        // An earlier check may have moved a ref before this one could not start.
-        const earlier = await refsMoved(item, stepId, attempt, said, ran);
-        if (earlier !== undefined) return stop(earlier);
-      }
-      if (result.outcome === "refused" || result.outcome === "not-started") {
-        // Its log says why; before the commit question it is a failed check and the engineer still decides, otherwise the run fails with the failed check on the attempt.
-        writeItemFile(item.id, outputFile, result.output);
-        if (!advisory) {
+    let afterChecks: Result<void, string> | undefined;
+    try {
+      for (const [index, command] of commands.entries()) {
+        const outputFile = `${dir}/check-${index + 1}.log`;
+        reportActivity(item, stepId, attempt, "tokama", commandActivity(command));
+        const result = await runOne(runner, command, worktree.path, signal, itemPath(item.id, outputFile)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
+        if (signal.aborted) return stop(WAIT);
+        // The commands that ran so far: the later ones did not start.
+        const ran = commands.slice(0, index + 1);
+        const record = (passed: boolean) => append(item.id, [{ type: "check_result", stepId, attempt, command, exitCode: result.exitCode, passed, outputFile, durationMs: Math.max(0, Math.round(result.durationMs)) }]);
+        // The next check and the commit must not run beside a process this one left. The attempt records this check as failed, so the card does not tick it.
+        const checkSweep = sweepProblem(item.id, result, { stepId, attempt, during: "check", command });
+        if (checkSweep !== undefined) {
           record(false);
-          return stop(fail(`The check could not run. ${commandFailure(result)}`, ran));
+          return stop(fail(checkSweep, ran));
         }
+        if (result.outcome === "refused" || result.outcome === "not-started") {
+          // An earlier check may have moved a ref before this one could not start.
+          const earlier = await refsMoved(item, stepId, attempt, said, ran);
+          if (earlier !== undefined) return stop(earlier);
+        }
+        if (result.outcome === "refused" || result.outcome === "not-started") {
+          // Its log says why; before the commit question it is a failed check and the engineer still decides, otherwise the run fails with the failed check on the attempt.
+          writeItemFile(item.id, outputFile, result.output);
+          if (!advisory) {
+            record(false);
+            return stop(fail(`The check could not run. ${commandFailure(result)}`, ran));
+          }
+        }
+        const passed = result.outcome === "passed";
+        record(passed);
+        if (!passed) failures.push(result);
       }
-      const passed = result.outcome === "passed";
-      record(passed);
-      if (!passed) failures.push(result);
+    } finally {
+      // On every exit, an early one too (a check refused, Stop, an engine restart): a file an earlier check wrote in a submodule is no agent's change, and would stop the next stage.
+      if (commands.length > 0) {
+        afterChecks = await retakeSubmodules(item.id, worktree);
+        if (!afterChecks.ok) deps.log?.(`item ${item.id}: cannot read the submodule folders after the checks: ${afterChecks.error}`);
+      }
     }
-    if (commands.length > 0) {
-      const retaken = await retakeSubmodules(item.id, worktree);
-      if (!retaken.ok) return stop(fail(`Cannot read the submodule folders after the checks: ${retaken.error}`, commands));
-    }
+    if (afterChecks !== undefined && !afterChecks.ok) return stop(fail(`Cannot read the submodule folders after the checks: ${afterChecks.error}`, commands));
     // A check that moved the `.git` pointer or the item branch stops the item, pass or fail.
     const gate = await intact(ctx, worktree, { afterChecks: commands });
     if (gate !== undefined) return stop(gate);
