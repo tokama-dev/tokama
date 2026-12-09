@@ -23,8 +23,8 @@ import { type RowState, sharingState, stateOf, type Target } from "./privacyStat
 const TEXT = {
   heading: "Privacy",
   intro: "What Tokama sends from this computer, and where it goes.",
-  localOnlyTitle: "Local-only mode",
-  localOnly: "When on: no code and no results go to a cloud AI tool. Steps and AI suggestions need an AI that runs on this computer.",
+  localOnlyTitle: "Local AI only",
+  localOnly: "Your code and results go only to AI models on this machine. Git, GitHub and other services you connect still work.",
   localOnlyOff: "Off",
   localOnlyWhy: "Cannot be turned on in this version: no local AI can run steps yet.",
   goesTo: "Goes to",

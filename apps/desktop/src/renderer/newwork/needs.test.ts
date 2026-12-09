@@ -92,7 +92,7 @@ describe("readChoices", () => {
 
   it("keeps a local-only repo with a cloud agent and a repo whose folder is gone, each with its reason", () => {
     const [, , ledger, old] = readChoices(repos, "orders-api", [], cloud);
-    expect(ledger?.blocked).toMatchObject({ kind: "local_only", note: "Local-only repo. Architect runs on Claude Code, so its code cannot be sent." });
+    expect(ledger?.blocked).toMatchObject({ kind: "local_only", note: "Repo set to Local AI only. Architect runs on Claude Code, so its code cannot be sent." });
     expect(ledger?.blocked?.mark).toMatchObject({ symbol: "✕", word: "refused" });
     expect(old?.blocked).toMatchObject({ kind: "missing", note: "Folder not found: ~/src/old-reports.", settings: true });
     expect(old?.blocked?.mark.symbol).toBe("!");
@@ -108,7 +108,7 @@ describe("readChoices", () => {
     expect(choices.map((choice) => [choice.id, choice.picked, choice.blocked?.note])).toEqual([
       ["payments-api", true, undefined],
       ["inventory-service", true, undefined],
-      ["ledger-core", false, "Local-only repo. Architect runs on Claude Code, so its code cannot be sent."],
+      ["ledger-core", false, "Repo set to Local AI only. Architect runs on Claude Code, so its code cannot be sent."],
       ["old-reports", false, "Folder not found: ~/src/old-reports."],
     ]);
     const third = readChoices([...repos, { id: "billing-web", baseBranch: "main", checks: [] } as unknown as RepoSummary], "orders-api", ["payments-api", "inventory-service"], cloud).at(-1);
@@ -143,7 +143,7 @@ describe("readFacts", () => {
   it("refuses a repo whose folder is gone, and a local-only repo with a cloud agent, and offers to remove them", () => {
     const facts = readFacts(repos, "orders-api", ["old-reports", "ledger-core"], cloud, "Ask")!;
     expect(facts.lines[1]?.problem).toMatchObject({ kind: "missing", text: "Folder not found: ~/src/old-reports.", settings: true });
-    expect(facts.lines[2]?.problem).toMatchObject({ kind: "local_only", text: "Local-only: its code may not go to Claude Code" });
+    expect(facts.lines[2]?.problem).toMatchObject({ kind: "local_only", text: "Local AI only: its code may not go to Claude Code" });
     expect(facts.removable).toEqual(["old-reports", "ledger-core"]);
     expect(facts.reason).toBe("Fix or remove old-reports and ledger-core to start.");
   });
@@ -157,7 +157,7 @@ describe("readFacts", () => {
   it("refuses the main repo when it is local-only on a cloud agent, with no repo to remove", () => {
     const facts = readFacts(repos, "ledger-core", ["payments-api"], cloud, "Ask")!;
     expect(facts.removable).toEqual([]);
-    expect(facts.reason).toBe("ledger-core: Local-only: its code may not go to Claude Code");
+    expect(facts.reason).toBe("ledger-core: Local AI only: its code may not go to Claude Code");
   });
 
   it("refuses an agent that is not on Claude Code, whatever the repos", () => {

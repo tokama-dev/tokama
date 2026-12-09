@@ -11,7 +11,7 @@ import { runsInCloud } from "../prompting/index.js";
 export const HELPER_CLIS: readonly AiCliId[] = ["claude-code", "codex-cli"];
 
 export const HELPER_NO_CLI = "No AI tool ready. Set up an AI CLI: install Claude Code or Codex CLI and log in, then try again.";
-export const HELPER_LOCAL_ONLY = "Local-only mode is on. AI suggestions need a cloud AI tool.";
+export const HELPER_LOCAL_ONLY = "Local AI only is on. AI suggestions need a cloud AI tool.";
 export const HELPER_OFF = "AI suggestions are off";
 
 /** How far a CLI can run a helper now. `problem` says why not, in plain words. */

@@ -336,7 +336,7 @@ describe("Suggest with AI", () => {
     root = createRoot(container);
     await mount({ helpers: [{ ...SUMMARY, available: false, problem: HELPER_LOCAL_ONLY }] });
     expect((button("Suggest with AI") as HTMLButtonElement).disabled).toBe(true);
-    expect(text()).toContain("Off in local-only mode.");
+    expect(text()).toContain("Off in Local AI only.");
     expect(text()).toContain("Nothing is sent.");
     act(() => root.unmount());
     root = createRoot(container);

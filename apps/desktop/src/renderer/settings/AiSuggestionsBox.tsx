@@ -5,6 +5,7 @@
 import type { HelpersResult } from "@tokama/core";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
+import { LOCAL_ONLY_PREFIX } from "../repos/checks-model.js";
 import { Button } from "../ui/Button.js";
 import { TipRow } from "../ui/HelpTip.js";
 import { SuggestIcon } from "../ui/icons.js";
@@ -20,9 +21,6 @@ export const AI_SUGGESTIONS_TEXT = {
   list: "What AI suggestions do",
   failed: "Could not save that.",
 } as const;
-
-/** The engine's words for a pick that is missing because local-only mode is on. */
-const LOCAL_ONLY_PREFIX = "Local-only mode";
 
 export interface AiSuggestionsBoxProps {
   readonly bridge: TokamaBridge;

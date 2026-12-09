@@ -456,7 +456,7 @@ function sentRow(item: ItemRecord, setup: Setup | undefined): ResultRow {
   else if (to.size > 0 && reach.notCounted > 0) parts.push(`${unit(reach.notCounted, "attempt")} not counted`);
   // Open PR pushed the branch: that left the machine too, even when gh then failed. An item from before the push was recorded has only its pull request.
   if (item.finish?.pushed === true || item.finish?.pullRequest !== undefined) parts.push(`The branch to ${item.finish.pushTarget ?? "the remote"}`);
-  if (parts.length === 0) return { key: "sent", label, text: "Nothing: local only" };
+  if (parts.length === 0) return { key: "sent", label, text: "Nothing to a cloud AI" };
   // An item that read several repos says what was opened in each: a repo in the agent's folder is never "nothing sent".
   const repoLines = item.reads?.map((read) => `${read.repoId} · ${openedText(read, reach.commands)}`);
   const outside = outsidePoint(reach);

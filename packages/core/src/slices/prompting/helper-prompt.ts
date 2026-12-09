@@ -56,7 +56,7 @@ export function buildHelperPrompt(input: HelperPromptInput): Result<BuiltHelperP
   // Scrubbed first, so the size limits and the record count what is sent.
   const items = input.inputs.map((item) => ({ ...item, text: scrubTokens(item.text) }));
   const cloud = runsInCloud(input.cliId);
-  if (cloud && input.localOnly === true) return err({ code: "local-only", message: `${input.cliId} runs in the cloud, and local-only mode is on.` });
+  if (cloud && input.localOnly === true) return err({ code: "local-only", message: `${input.cliId} runs in the cloud, and Local AI only is on.` });
 
   const sizes = items.map((item) => bytesOf(item.text));
   const over = items.findIndex((item, index) => sizes[index]! > item.maxBytes);
