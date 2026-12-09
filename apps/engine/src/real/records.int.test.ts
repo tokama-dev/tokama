@@ -23,6 +23,8 @@ interface Shape {
   readonly budget?: number;
   /** An Ask: one step that only reads the repo and ends by itself with findings. */
   readonly ask?: true;
+  /** What the two steps wait for, instead of checks pass and the reviewer's verdict. */
+  readonly doneWhens?: readonly [string, string];
 }
 
 function workflow(shape: Shape = {}): WorkflowRecord {
@@ -53,7 +55,9 @@ function workflow(shape: Shape = {}): WorkflowRecord {
     ...(shape.budget !== undefined && { budget: { timeMinutes: shape.budget } }),
     steps: shape.ask
       ? [step("fix", { data: "repo-and-diff" })]
-      : [step("fix", { doneWhen: "checks pass", checks: { from: "repo" }, data: "repo-and-diff" }), step("review", { doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } })],
+      : shape.doneWhens !== undefined
+        ? [step("fix", { doneWhen: shape.doneWhens[0], data: "repo-and-diff" }), step("review", { doneWhen: shape.doneWhens[1], ...(shape.doneWhens[1] === "reviewer approves" && { ifChangesRequested: { action: "ask" } }) })]
+        : [step("fix", { doneWhen: "checks pass", checks: { from: "repo" }, data: "repo-and-diff" }), step("review", { doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } })],
   });
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
   return parsed.value;
@@ -419,6 +423,36 @@ describe("toItemRecord", () => {
     expect(record.decision!.why!.length).toBeLessThanOrEqual(500);
     expect(record.steps[0]).toMatchObject({ state: "needs_you", detail: "waits for you", attempts: [{ result: "run_failed", failure: "timeout" }] });
     expect(parseItemRecord(record).ok).toBe(true);
+  });
+
+  describe("laterChecks on the approval of a step you approve", () => {
+    const approval = (shape: Shape) =>
+      append(created(shape), [
+        { type: "step_started", stepId: FIX },
+        { type: "attempt_started", stepId: FIX, attempt: 1 },
+        { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed" },
+        { type: "decision_opened", decisionId: DECISION, kind: "plan_approval", stepId: FIX, choices: [{ id: "approve", label: "Approve" }], tree: "a".repeat(40), change: { files: 1 } },
+      ]);
+    const hasChecks = () => true;
+
+    it("is repo when the step before the commit takes the repo's checks and the repo lists some", () => {
+      const record = toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"] }), hasChecks)!;
+      expect(record.decision?.laterChecks).toBe("repo");
+      expect(parseItemRecord(record).ok).toBe(true);
+    });
+
+    it("is not sent for a repo with no checks, or when the engine cannot tell", () => {
+      expect(toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"] }), () => false)!.decision).not.toHaveProperty("laterChecks");
+      expect(toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"] }))!.decision).not.toHaveProperty("laterChecks");
+    });
+
+    it("is listed when a later step checks, whatever the repo lists", () => {
+      expect(toItemRecord(approval({ doneWhens: ["you approve", "checks pass"] }), () => false)!.decision?.laterChecks).toBe("listed");
+    });
+
+    it("is not sent when no later step runs checks: a workflow that does not commit", () => {
+      expect(toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"], finish: ["findings"] }), hasChecks)!.decision).not.toHaveProperty("laterChecks");
+    });
   });
 
   it("explains a step that stopped at its limit, and names the step on the button that runs it again", () => {

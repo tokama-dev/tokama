@@ -129,18 +129,22 @@ describe("the measured rows of a commit approval", () => {
     expect(measuredRows(again, { stepIndex: 0 })[0]?.addChecks).toBeUndefined();
   });
 
-  it("says the checks run in a later step when this approval comes before a step that checks, or before the last step you approve and the repo has checks", () => {
-    const draft = (later: string) =>
-      record([], {
-        steps: [
-          { name: "Draft", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] },
-          { name: "Final", doneWhen: later, attempts: [] },
-        ],
-        risk: { level: "high", reasons: ["no_checks"] },
-      } as unknown as Partial<ItemRecord>);
-    expect(measuredRows(draft("checks pass"), { stepIndex: 0 })[0]).toMatchObject({ mark: { symbol: "–" }, text: "Checks run in a later step" });
-    expect(measuredRows(draft("you approve"), { stepIndex: 0 }, setupWith(["pnpm test"]))[0]).toMatchObject({ text: "Checks run in a later step" });
-    expect(measuredRows(draft("you approve"), { stepIndex: 0 }, setupWith([]))[0]).toMatchObject({ text: "No checks ran", addChecks: true });
+  it("says the checks run in a later step only when the engine says so with laterChecks", () => {
+    const draft = record([], {
+      steps: [
+        { name: "Draft", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] },
+        { name: "Final", doneWhen: "you approve", attempts: [] },
+      ],
+      risk: { level: "high", reasons: ["no_checks"] },
+    } as unknown as Partial<ItemRecord>);
+    expect(measuredRows(draft, { stepIndex: 0, laterChecks: "listed" })[0]).toMatchObject({ mark: { symbol: "–" }, text: "Checks run in a later step" });
+    expect(measuredRows(draft, { stepIndex: 0, laterChecks: "repo" }, setupWith(["pnpm test"]))[0]).toMatchObject({ text: "Checks run in a later step" });
+  });
+
+  it("never says a later step runs checks when the engine did not: the repo has checks no step runs, or has none", () => {
+    expect(measuredRows(again, { stepIndex: 0 }, setupWith(["pnpm test"]))[0]).toMatchObject({ mark: { symbol: "!" }, text: "No checks ran · no step of this workflow runs them" });
+    expect(measuredRows(again, { stepIndex: 0 }, setupWith(["pnpm test"]))[0]?.addChecks).toBeUndefined();
+    expect(measuredRows(again, { stepIndex: 0 }, setupWith([]))[0]).toMatchObject({ text: "No checks ran", addChecks: true });
   });
 });
 

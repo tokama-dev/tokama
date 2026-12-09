@@ -24,6 +24,7 @@ import {
   REQUEST_CHANGES_ID,
   hostedRepo,
   itemRisk,
+  laterChecks,
   noteRecords,
   type ItemKind,
   type ItemRecord,
@@ -31,6 +32,7 @@ import {
   openDecisions,
   parseItemRecord,
   parseWorkflowRecord,
+  type RepoId,
   type Stage,
   type StepRecord,
   type StoredDecision,
@@ -143,8 +145,11 @@ export function stageOf(step: Pick<WorkflowStepDef, "doneWhen">): Stage {
 export const privacyOf = (steps: readonly Pick<WorkflowStepDef, "data">[]): ItemRecord["privacy"] =>
   steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud";
 
-/** The item as the API serves it; undefined for a deleted item. */
-export function toItemRecord(item: StoredItem): ItemRecord | undefined {
+/**
+ * The item as the API serves it; undefined for a deleted item. `repoHasChecks` says whether a repo lists
+ * check commands now, so a card does not promise the repo's checks to a repo that has none.
+ */
+export function toItemRecord(item: StoredItem, repoHasChecks: (repoId: RepoId) => boolean = () => false): ItemRecord | undefined {
   if (item.deleted) return undefined;
   const parsed = parseWorkflowRecord(item.workflow.record);
   const workflow = parsed.ok ? parsed.value : undefined;
@@ -178,7 +183,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     };
   });
 
-  const decision = toDecision(item, workflow);
+  const decision = toDecision(item, workflow, repoHasChecks);
   const outcome = item.outcome && {
     kind: item.outcome.kind,
     ...(cut(item.outcome.detail, 500) !== undefined && { detail: cut(item.outcome.detail, 500)! }),
@@ -464,7 +469,7 @@ function checkedAttempt(item: StoredItem, tree: string): { readonly stepIndex: n
 }
 
 /** The oldest open question. A restart can leave two open; the next shows once this one is answered. */
-function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Decision | undefined {
+function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined, repoHasChecks: (repoId: RepoId) => boolean): Decision | undefined {
   const open = openDecisions(item)[0];
   if (open === undefined) return undefined;
   const at = [open.stepId, item.currentStepId].map((id) => item.steps.findIndex((step) => step.id === id)).find((index) => index >= 0);
@@ -484,6 +489,10 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
   const def = workflow?.steps.find((step) => step.id === open.stepId);
   const runLimit = stored !== undefined && def !== undefined ? attemptLimit(item, stored, def.maxAttempts) : undefined;
   const checked = open.kind === "plan_approval" && open.tree !== undefined ? checkedAttempt(item, open.tree) : undefined;
+  // "repo" is only true for a repo that lists commands: with none, the later step runs nothing.
+  const later = open.kind === "plan_approval" && workflow !== undefined && open.stepId !== undefined ? laterChecks(workflow, open.stepId) : undefined;
+  const repoId = item.repoIds[0];
+  const laterRuns = later === "listed" || (later === "repo" && repoId !== undefined && repoHasChecks(repoId)) ? later : undefined;
   return {
     id: open.id,
     kind: open.kind,
@@ -495,6 +504,7 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
     // A failed commit keeps the Diff tab of the change that was approved.
     ...((open.kind === "plan_approval" || open.kind === "commit_failure") && open.tree !== undefined && (open.change?.files ?? 1) > 0 && { hasDiff: true }),
     ...(checked !== undefined && { checked }),
+    ...(laterRuns !== undefined && { laterChecks: laterRuns }),
     ...(open.kind === "plan_approval" && open.proposes !== undefined && { proposes: open.proposes }),
     ...(open.setupFailed !== undefined && { setupFailed: open.setupFailed }),
     ...(open.asks !== undefined && { asks: open.asks }),

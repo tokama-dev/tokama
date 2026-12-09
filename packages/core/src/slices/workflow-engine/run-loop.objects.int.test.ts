@@ -7,7 +7,7 @@ import { err } from "../../kernel/result/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
 import { after, edits, fakeRuntime, says } from "./testing/fake-runtime.js";
 import { ItemStore, openDecisions } from "../items/index.js";
-import { answer, BUILD_CHECKED, clock, engine, FIXED, git, HOST, item, openDecision, plain, repo, root, setStore, SLOW, start, story, tokamaHome, useRunLoopFixture, workflow } from "./testing/run-loop-fixture.js";
+import { answer, BUILD_CHECKED, clock, engine, FIXED, git, HOST, item, openDecision, plain, repo, root, setRepo, setStore, SLOW, start, story, tokamaHome, useRunLoopFixture, workflow } from "./testing/run-loop-fixture.js";
 
 // An agent that can write the shared `.git` puts other content at the path of an object of the base
 // commit. Git reads it without checking its hash, so the diff the engineer approves would not be the
@@ -203,6 +203,7 @@ describe("run loop: objects that do not match their ids", () => {
   });
 
   it("before a reviewer reads the tree: the question comes first, the reviewer does not run, and Check again continues with no new build", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const blob = await baseBlob();
     let restore = () => {};
     const builder = fakeRuntime([after(() => (restore = forge(blob, "broken\nforged\n")), edits(FIXED))]);

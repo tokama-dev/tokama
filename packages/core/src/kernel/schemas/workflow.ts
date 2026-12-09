@@ -49,8 +49,9 @@ export const WorkflowStepDefSchema = z.strictObject({
   doneWhen: DoneWhenSchema,
   /**
    * On a `checks pass` step: the checks Tokama runs itself after the agent, either the ones
-   * the repo's config lists or the workflow's own commands. On the last `you approve` step of a
-   * workflow that commits they run before the question, and the repo's checks run when it lists none.
+   * the repo's config lists or the workflow's own commands. The step that comes before the commit
+   * (`checksBeforeCommitStep`) runs them too, the repo's when it lists none: before its question on
+   * a `you approve` step, after its agent on an `agent finishes` step.
    */
   checks: z.union([z.strictObject({ from: z.literal("repo") }), z.strictObject({ commands: z.array(z.string().min(1).max(500)).min(1).max(20) })]).optional(),
   ifFailed: IfFailedSchema,
@@ -137,4 +138,28 @@ export function connectionDerivedSteps(steps: readonly Pick<WorkflowStepDef, "id
     }
   }
   return derived;
+}
+
+/**
+ * The step that runs the repo's checks before the commit: the last step that is not a reviewer step,
+ * in a workflow that is not read-only and finishes with a change to the repo. Finish commits in such a
+ * workflow with `commit` or with `pull-request` alike, so a tree that no attempt of this step checked is
+ * never committed. Reviewers never edit, so they come after it and read the checked tree.
+ */
+export function checksBeforeCommitStep(workflow: Pick<WorkflowRecord, "steps" | "uses" | "finish">): WorkflowStepDef | undefined {
+  if (workflow.uses.repos.picked === "read" || !workflow.finish.some((finish) => finish === "commit" || finish === "pull-request")) return undefined;
+  return workflow.steps.findLast((step) => step.doneWhen !== "reviewer approves");
+}
+
+/**
+ * Whether a step after this one runs check commands: `listed` when a later step is a `checks pass`
+ * step or lists commands of its own, `repo` when the step that comes before the commit takes the repo's.
+ */
+export function laterChecks(workflow: Pick<WorkflowRecord, "steps" | "uses" | "finish">, stepId: StepId): "listed" | "repo" | undefined {
+  const at = workflow.steps.findIndex((step) => step.id === stepId);
+  if (at < 0) return undefined;
+  const later = workflow.steps.slice(at + 1);
+  if (later.some((step) => step.doneWhen === "checks pass" || (step.checks !== undefined && "commands" in step.checks))) return "listed";
+  const before = checksBeforeCommitStep(workflow);
+  return before !== undefined && later.includes(before) ? "repo" : undefined;
 }

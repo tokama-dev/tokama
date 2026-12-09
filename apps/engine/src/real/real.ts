@@ -170,7 +170,7 @@ export class RealEngine {
     this.health = cachedChecks(options.checks, () => options.clock.now(), options.checksMaxAgeMs);
     const project = (item: StoredItem) => {
       try {
-        const record = toItemRecord(item);
+        const record = toItemRecord(item, (repoId) => (this.config.repos.find((repo) => repo.id === repoId)?.checks.length ?? 0) > 0);
         if (record !== undefined) store.put(record);
       } catch (error) {
         log(String(error instanceof Error ? error.message : error));

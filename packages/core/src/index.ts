@@ -303,6 +303,8 @@ export {
   isUnknownEvent,
   parseWorkflowId,
   parseWorkflowRecord,
+  checksBeforeCommitStep,
+  laterChecks,
   type AddRepoResult,
   type UpdateRepoResult,
   type AgentCallOutcome,

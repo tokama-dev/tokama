@@ -126,6 +126,7 @@ describe("run loop: counters", () => {
   });
 
   it("at the round-trip cap, End: no action needed ends the item", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED)]);
     const reviewer = fakeRuntime([says("Not yet.\nVERDICT: changes")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
@@ -670,19 +671,23 @@ describe("run loop: protection", () => {
   });
 
   it("Finish asks before leaving out changes a step made after the checks, and commits only the checked tree", SLOW, async () => {
+    // The repo lists no checks, so the last step runs none: its change is the one nothing checked.
+    setRepo({ ...repo, checks: [] });
     const loop = engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "fixed\nunchecked\n" })]));
-    const id = await start(loop, workflow([BUILD_CHECKED, { id: "polish" }]));
+    const id = await start(loop, workflow([QUIET_CHECKED, { id: "polish" }]));
     expect(openDecision(id)).toMatchObject({ kind: "tamper", detail: expect.stringContaining("app.txt") });
     await answer(loop, id, "commit_checked_tree");
     expect(await plain(repo.path, "show", `${commitOf(id)}:app.txt`)).toBe("fixed");
   });
 
   it("refuses a reviewer that uses the same agent as the step it reviews", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const id = await start(engine(fakeRuntime([edits(FIXED), says("VERDICT: approve")])), workflow([{ id: "build" }, { id: "review", doneWhen: "reviewer approves" }]));
     expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "review", detail: expect.stringContaining("same agent") });
   });
 
   it("refuses a reviewer's words for a cloud builder when the reviewer sees connection results", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const cloud: Agent = { ...agent("cloud-builder"), cliId: "claude-code", model: "haiku" };
     const agents: Record<string, Agent> = { ...AGENTS, "cloud-builder": cloud, logs: agent("logs", false) };
     const builder = fakeRuntime([edits(FIXED)]);
@@ -743,6 +748,7 @@ describe("run loop: review fixes", () => {
   });
 
   it("a reviewer of a step with no checks gets no check block", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const builder = fakeRuntime([edits(FIXED)]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
@@ -751,6 +757,8 @@ describe("run loop: review fixes", () => {
   });
 
   it("build, docs, review: a step that changed files after the checks sends the reviewer to the checked tree, so the check block is true of what it reviews", SLOW, async () => {
+    // The repo lists no checks, so docs runs none and its change is the unchecked one.
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED), edits({ "docs.md": "How it works.\n" })]);
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });

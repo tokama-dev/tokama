@@ -29,6 +29,7 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   CallIdSchema,
   checkStartInputs,
+  checksBeforeCommitStep,
   connectionDerivedSteps,
   DecisionIdSchema,
   DIFF_LIMITS,
@@ -456,12 +457,12 @@ const commitsAfter = (workflow: WorkflowRecord, stepId: StepId): boolean => work
 
 /**
  * The commands Tokama runs itself for a step: a `checks pass` step lists them (or takes the
- * repo's), and the step you approve that ends a workflow that commits runs the repo's when it
- * lists none. No commands: nothing runs.
+ * repo's), and the step that comes before the commit (the last one that is not a reviewer) runs the
+ * repo's when it lists none. No commands: nothing runs.
  */
 const checkCommandsOf = (workflow: WorkflowRecord, step: WorkflowStepDef, repoChecks: readonly string[]): readonly string[] => {
   if (step.checks !== undefined) return "from" in step.checks ? repoChecks : step.checks.commands;
-  return step.doneWhen === "you approve" && commitsAfter(workflow, step.id) ? repoChecks : [];
+  return checksBeforeCommitStep(workflow)?.id === step.id ? repoChecks : [];
 };
 
 /** Whether a passed attempt ran every one of these commands on exactly this tree, and every check it ran passed. */
@@ -1776,7 +1777,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * never gets them claimed for its tree.
    */
   const checkSummaryFor = async (ctx: Context, step: WorkflowStepDef, reviewed: string | undefined): Promise<string | undefined> => {
-    const checked = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
+    const beforeCommit = checksBeforeCommitStep(ctx.workflow);
+    // The step before the commit counts only when it ran checks of its own (a repo with none runs nothing there).
+    const ranChecks = (s: WorkflowStepDef) => (storedStep(ctx.item, s.id).attempts.findLast((a) => a.result === "passed")?.checks.length ?? 0) > 0;
+    const checked = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass" || (s.id === beforeCommit?.id && ranChecks(s)));
     const attempt = checked === undefined ? undefined : storedStep(ctx.item, checked.id).attempts.findLast((a) => a.result === "passed");
     if (checked === undefined || attempt === undefined || attempt.checks.length === 0 || attempt.tree === undefined || attempt.tree !== reviewed) return undefined;
     const header = `Checks of step ${checked.name} on the tree you review:`;
@@ -2353,6 +2357,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     switch (step.doneWhen) {
       case "agent finishes":
+        // The step before the commit runs the repo's checks like a `checks pass` step; any other step ends on its agent's word.
+        if (checkCommands(ctx, step).length > 0) return runChecksOf(ctx, stepId, attempt, signal, said());
         return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { said: said() })]);
       case "you approve":
         // The last step of a workflow that delivers findings: they are delivered, not approved.

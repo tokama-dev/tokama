@@ -269,6 +269,7 @@ describe("run loop: a step you approve says no change is needed", () => {
     const withReviewer = (builder: AgentRuntime, reviewer: AgentRuntime, messages: string[] = []) => engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder), ...lines(messages) });
 
     it("a reviewer is asked for MUST lines above the verdict line, and no other step is", SLOW, async () => {
+      setRepo({ ...repo, checks: [] });
       const builder = fakeRuntime([edits(FIXED)]);
       const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
       await start(withReviewer(builder, reviewer), REVIEW_WORKFLOW());
@@ -323,6 +324,7 @@ describe("run loop: a step you approve says no change is needed", () => {
 
     // The guard: what each kind of step is told, against the literal text of rules.ts, and nothing else after the step's own words.
     it("every kind of step gets exactly the rules it got before, as the literal text", SLOW, async () => {
+      setRepo({ ...repo, checks: [] });
       const after = (runtime: ReturnType<typeof fakeRuntime>, call: number, id: string) => {
         const prompt = runtime.calls[call]!.request.prompt;
         const at = prompt.indexOf(`Do the ${id} step.`);
@@ -376,6 +378,7 @@ describe("run loop: a step you approve says no change is needed", () => {
     });
 
     it("stores the MUST lines of a review that asks for changes, and logs the count", SLOW, async () => {
+      setRepo({ ...repo, checks: [] });
       const messages: string[] = [];
       const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says(REVIEWED)]), messages), REVIEW_WORKFLOW());
       const attempt = item(id).steps.find((s) => s.id === "review")?.attempts[0];
@@ -390,6 +393,7 @@ describe("run loop: a step you approve says no change is needed", () => {
     });
 
     it("a MUST line below the VERDICT line is no run failure", SLOW, async () => {
+      setRepo({ ...repo, checks: [] });
       const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Notes.\nHEADLINE: Needs work.\nVERDICT: changes\nMUST: a.ts:3 | leak")])), REVIEW_WORKFLOW());
       expect(story(id)).toContain("attempt_ended review#1 failed");
       expect(story(id).join("\n")).not.toContain("run_failed");
@@ -397,6 +401,7 @@ describe("run loop: a step you approve says no change is needed", () => {
     });
 
     it("an approve with MUST lines passes, stores the lines and logs both", SLOW, async () => {
+      setRepo({ ...repo, checks: [] });
       const messages: string[] = [];
       const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Fine.\nHEADLINE: Ready.\nMUST: a.ts | a nit\nVERDICT: approve")]), messages), REVIEW_WORKFLOW());
       expect(story(id)).toContain("attempt_ended review#1 passed");
@@ -405,6 +410,7 @@ describe("run loop: a step you approve says no change is needed", () => {
     });
 
     it("a review that asks for changes without MUST lines stores an empty record", SLOW, async () => {
+      setRepo({ ...repo, checks: [] });
       const messages: string[] = [];
       const id = await start(withReviewer(fakeRuntime([edits(FIXED)]), fakeRuntime([says("Add a test.\nHEADLINE: Needs a test.\nVERDICT: changes")]), messages), REVIEW_WORKFLOW());
       expect(item(id).steps.find((s) => s.id === "review")?.attempts[0]?.said?.review).toEqual({ mustFix: [], moreMustFix: 0 });
@@ -872,6 +878,7 @@ describe("run loop: what the repo's setup command does is not the agent's work",
   });
 
   it("a key that setup set and the agent set to another value is the agent's change, not said to be setup's", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     await huskySetup();
     const agent = () => appendFileSync(join(repo.path, ".git", "config"), "[core]\n\thooksPath = /opt/evil-hooks\n");
     const loop = engine(fakeRuntime([after(agent, edits(FIXED))]));
@@ -887,6 +894,7 @@ describe("run loop: what the repo's setup command does is not the agent's work",
   });
 
   it("a hook file that setup wrote and the agent rewrote is the agent's change, not said to be setup's", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     appendFileSync(join(repo.path, "setup.sh"), 'printf "#!/bin/sh\\nexit 0\\n" > "$(git rev-parse --git-common-dir)/hooks/pre-commit"\n');
     await plain(repo.path, "add", "-A");
     await plain(repo.path, "commit", "-q", "-m", "hook");
@@ -974,6 +982,7 @@ describe("run loop: what the repo's setup command does is not the agent's work",
     });
 
     it("an agent that changes the file setup wrote has changed something: no question, the change is the agent's", SLOW, async () => {
+      setRepo({ ...repo, checks: [] });
       await installSetup();
       const id = await start(engine(fakeRuntime([edits({ "package-lock.json": '{"edited":true}\n' })])), workflow([AGENT_ONLY], SETUP));
       expect(story(id)).not.toContain("decision nothing_changed build");

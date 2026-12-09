@@ -18,6 +18,7 @@ describe("run loop: item diff", () => {
   const shown = (files: readonly { path: string; status: string; added: number | null; removed: number | null }[]) => files.map((f) => [f.path, f.status, f.added, f.removed]);
 
   it("a done item not merged: its commit against the base commit; files left in the worktree after Done are not in it", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([{ id: "build" }]));
     expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
@@ -109,6 +110,7 @@ describe("run loop: item diff", () => {
   });
 
   it("a merged commit that is no longer in the repo is gone, not an error; a repo that does not read is an error", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([{ id: "build" }]));
     expect((await loop.finishItem(id, "merge")).ok).toBe(true);
@@ -310,6 +312,7 @@ describe("run loop: what the step's agent says", () => {
   });
 
   it("a review loop: each attempt of the editing step records its tree and what it changed since the attempt before, the first against the base commit; the reviewer records none", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED, "Built.\nHEADLINE: Built it."), edits({ "app.txt": "fixed\nwith a test\n" }, "Built.\nHEADLINE: Built it with a test.\nSINCE: Added a test line.")]);
     const reviewer = fakeRuntime([says("Add a test.\nHEADLINE: A test is missing.\nVERDICT: changes"), says("Looks good.\n\nVERDICT: approve\nHEADLINE: Ready.")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
@@ -347,6 +350,7 @@ describe("run loop: what the step's agent says", () => {
   });
 
   it("a reviewer's prompt has the headline rule above the verdict rule; its attempts record the headline for both verdicts, written above or below the verdict", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED, "Built.\nHEADLINE: Built it."), edits({ "app.txt": "fixed\nwith a test\n" }, "Built.\nHEADLINE: Added a test.")]);
     const reviewer = fakeRuntime([says("Add a test.\nHEADLINE: One test is missing.\nPOINT: app.txt\nVERDICT: changes"), says("Looks good.\n\nVERDICT: approve\nHEADLINE: Ready to merge.")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
@@ -883,6 +887,91 @@ describe("run loop: checks before the commit question", () => {
     withChecks("grep -q fixed app.txt");
     const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([CHANGE]));
     expect(openDecision(id)?.detail).toContain("Request changes sends your note and the failed check's output to");
+  });
+});
+
+describe("run loop: the step before the commit runs the repo's checks, whatever it waits for", () => {
+  const CHECK = "grep -q fixed app.txt";
+  const REVIEW: StepInput = { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" };
+  const APPROVED = says("Fine.\nVERDICT: approve");
+  const checkLines = (id: ItemId) => story(id).filter((line) => line.startsWith("check "));
+  const treeOfCommit = async (id: ItemId) => plain(repo.path, "rev-parse", `${item(id).outcome?.commits?.[0]?.commit}^{tree}`);
+
+  it("a last step that ends on the agent's word passes only when the checks pass on its tree, and commits that tree", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "build" }]));
+    expect(checkLines(id)).toEqual([`check ${CHECK} passed`]);
+    const attempt = item(id).steps[0]?.attempts[0];
+    expect(attempt).toMatchObject({ result: "passed", checks: [{ command: CHECK, passed: true }] });
+    expect(item(id).state).toBe("done");
+    expect(await treeOfCommit(id)).toBe(attempt?.tree);
+  });
+
+  it("finish: [pull-request] commits in finish() all the same, so its last step is checked too", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "build" }], { finish: ["pull-request"] }));
+    expect(checkLines(id)).toEqual([`check ${CHECK} passed`]);
+    expect(item(id).outcome?.commits).toHaveLength(1);
+    expect(await treeOfCommit(id)).toBe(item(id).steps[0]?.attempts[0]?.tree);
+  });
+
+  it("a failed check commits nothing and its output goes to the next attempt", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const runtime = fakeRuntime([edits(WRONG), edits(FIXED)]);
+    const id = await start(engine(runtime), workflow([{ id: "build", ifFailed: { action: "retry" }, maxAttempts: 3 }]));
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["failed", "passed"]);
+    expect(runtime.calls[1]!.request.prompt).toContain('name="last check output"');
+    expect(runtime.calls[1]!.request.prompt).toContain(`$ ${CHECK} (exit 1)`);
+    expect(item(id).steps[0]?.attempts[0]?.tree).toBeUndefined();
+    expect(await plain(repo.path, "show", `${item(id).outcome?.commits?.[0]?.commit}:app.txt`)).toBe("fixed");
+  });
+
+  it("a check that keeps failing ends in the failure question with no commit", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([{ id: "build" }]));
+    expect(item(id).steps[0]?.attempts[0]?.result).toBe("failed");
+    expect(item(id).outcome).toBeUndefined();
+    expect(openDecision(id)?.kind).toBe("after_failure");
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(item(id).worktrees[0]?.baseCommit);
+  });
+
+  it("a build step then a reviewer: the reviewer gets the checks block, and the checked tree is committed", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const reviewer = fakeRuntime([APPROVED]);
+    const builder = fakeRuntime([edits(FIXED)]);
+    const id = await start(engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) }), workflow([{ id: "build" }, REVIEW]));
+    expect(checkLines(id)).toEqual([`check ${CHECK} passed`]);
+    expect(reviewer.calls[0]!.request.prompt).toContain("Checks of step build on the tree you review:");
+    expect(item(id).state).toBe("done");
+    expect(await treeOfCommit(id)).toBe(item(id).steps[0]?.attempts[0]?.tree);
+  });
+
+  it("you approve then a reviewer: the checks run before the question, and the reviewer gets them", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const reviewer = fakeRuntime([APPROVED]);
+    const builder = fakeRuntime([edits(FIXED)]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }, REVIEW]));
+    expect(story(id).indexOf(`check ${CHECK} passed`)).toBeLessThan(story(id).indexOf("decision plan_approval change"));
+    await answer(loop, id, "approve");
+    expect(reviewer.calls[0]!.request.prompt).toContain("Checks of step change on the tree you review:");
+    expect(item(id).state).toBe("done");
+    expect(await treeOfCommit(id)).toBe(item(id).steps[0]?.attempts[0]?.tree);
+  });
+
+  it("a repo with no checks still commits and runs nothing", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "build" }]));
+    expect(checkLines(id)).toEqual([]);
+    expect(item(id).state).toBe("done");
+    expect(item(id).outcome?.commits).toHaveLength(1);
+  });
+
+  it("a step before the last runs no checks of its own", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(FIXED), says("Done.")])), workflow([{ id: "first" }, { id: "last" }]));
+    expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
+    expect(item(id).steps[1]?.attempts[0]?.checks).toHaveLength(1);
   });
 });
 
