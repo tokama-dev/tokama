@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectionId, StepId } from "./ids.js";
-import { checksBeforeCommitStep, connectionDerivedSteps, laterChecks, type WorkflowRecord } from "./workflow.js";
+import { checksBeforeCommitStep, connectionDerivedSteps, finishCommits, laterChecks, ownChecksBefore, type WorkflowRecord } from "./workflow.js";
 
 type Shape = Pick<WorkflowRecord, "steps" | "uses" | "finish">;
+const withFinish = (workflow: Shape, finish: string[]) => ({ ...workflow, finish }) as Shape;
 const flow = (picked: "read" | "edit", ...steps: Array<[string, string, ({ commands: string[] } | { from: "repo" })?]>): Shape =>
   ({
     uses: { repos: { picked, named: [] }, connections: [] },
@@ -22,14 +23,31 @@ describe("checksBeforeCommitStep", () => {
     expect(checksBeforeCommitStep(flow("edit", ["r", "reviewer approves"]))).toBeUndefined();
   });
 
-  it("is none when the workflow delivers no change to the repo, and is there for finish: pull-request", () => {
+  it("follows finish(), which commits whatever finish: lists", () => {
     const steps = flow("edit", ["a", "agent finishes"]);
-    expect(checksBeforeCommitStep({ ...steps, finish: ["findings"] })).toBeUndefined();
-    expect(checksBeforeCommitStep({ ...steps, finish: ["pull-request"] })?.id).toBe("a");
+    for (const finish of [["findings"], ["document"], ["pull-request"]] as const) expect(checksBeforeCommitStep(withFinish(steps, [...finish]))?.id).toBe("a");
+  });
+});
+
+describe("ownChecksBefore and finishCommits", () => {
+  it("gives the commands of the last checks step before the step, when it lists its own", () => {
+    const wf = flow("edit", ["build", "checks pass", { commands: ["make test"] }], ["polish", "agent finishes"]);
+    expect(ownChecksBefore(wf, "polish" as StepId)).toEqual(["make test"]);
+    expect(ownChecksBefore(wf, "build" as StepId)).toBeUndefined();
+    expect(ownChecksBefore(flow("edit", ["build", "checks pass", { from: "repo" }], ["polish", "agent finishes"]), "polish" as StepId)).toBeUndefined();
+  });
+
+  it("commits for commit and pull-request", () => {
+    expect([["commit"], ["pull-request"], ["findings"], ["document"]].map((finish) => finishCommits({ finish } as never))).toEqual([true, true, false, false]);
   });
 });
 
 describe("laterChecks", () => {
+  it("is listed for a step before the commit that inherits the commands of a checks step", () => {
+    const wf = flow("edit", ["build", "checks pass", { commands: ["make test"] }], ["a", "you approve"], ["polish", "agent finishes"]);
+    expect(laterChecks(wf, "a" as StepId)).toBe("listed");
+  });
+
   it("is listed when a later step is a checks step or lists commands", () => {
     expect(laterChecks(flow("edit", ["a", "you approve"], ["c", "checks pass", { from: "repo" }]), "a" as StepId)).toBe("listed");
     expect(laterChecks(flow("edit", ["a", "you approve"], ["b", "agent finishes", { commands: ["make test"] }]), "a" as StepId)).toBe("listed");

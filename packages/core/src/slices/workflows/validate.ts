@@ -433,7 +433,7 @@ async function buildStep(step: StepFile, i: number, scope: StepScope): Promise<W
     const field = doneWhen === "checks pass" ? "done_when" : "checks";
     report(at(field), `${name} waits for ${doneWhen === "checks pass" ? "checks to pass" : "the repo's checks"}, but this workflow can run with no repo, and there is no repo to run checks in. Use done_when: you approve or agent finishes, and take out the checks.`);
   }
-  const checks = noRepoChecks ? undefined : buildChecks(step, doneWhen, name, at, report, i === scope.file.steps.length - 1 && scope.file.finish.includes("commit"));
+  const checks = noRepoChecks ? undefined : buildChecks(step, doneWhen, name, at, report, i === scope.file.steps.length - 1 && scope.file.finish.some((finish) => finish === "commit" || finish === "pull-request"));
 
   if (step.data === "repo-and-diff" && scope.usesNoRepo) {
     report(at("data"), `${name} has data: repo-and-diff, but this workflow uses no repo, so there is no repo or diff to send. Use data: results.`);

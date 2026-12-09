@@ -47,7 +47,8 @@ export function FlagsLine({ change, label, onSelect, extra }: FlagsLineProps) {
   );
 }
 
-export function FlagsBlock({ change, selected, onSelect }: FlagsBlockProps) {
+export function FlagsBlock(props: FlagsBlockProps) {
+  const { change, selected, onSelect } = props;
   const view = flagsView(change);
   if (view === undefined) return null;
   return (
@@ -66,7 +67,8 @@ export function FlagsBlock({ change, selected, onSelect }: FlagsBlockProps) {
               {onSelect !== undefined && ` · ${TEXT.hint}`}
             </span>
           </h3>
-          <FlagList view={view} selected={selected} onSelect={onSelect} />
+          {/* Toggles only when the caller says which flag is picked (even none): a list that only opens a flag has no pressed state. */}
+          <FlagList view={view} {...("selected" in props && { selected })} onSelect={onSelect} />
         </>
       )}
       {view.notes.map((note) => (

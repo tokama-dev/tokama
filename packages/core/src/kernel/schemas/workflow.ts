@@ -142,24 +142,39 @@ export function connectionDerivedSteps(steps: readonly Pick<WorkflowStepDef, "id
 
 /**
  * The step that runs the repo's checks before the commit: the last step that is not a reviewer step,
- * in a workflow that is not read-only and finishes with a change to the repo. Finish commits in such a
- * workflow with `commit` or with `pull-request` alike, so a tree that no attempt of this step checked is
- * never committed. Reviewers never edit, so they come after it and read the checked tree.
+ * in a workflow that is not read-only. Finish commits in every such workflow, whatever `finish:` lists,
+ * so a tree that no attempt of this step checked is never committed. Reviewers never edit, so they come
+ * after it and read the checked tree.
  */
-export function checksBeforeCommitStep(workflow: Pick<WorkflowRecord, "steps" | "uses" | "finish">): WorkflowStepDef | undefined {
-  if (workflow.uses.repos.picked === "read" || !workflow.finish.some((finish) => finish === "commit" || finish === "pull-request")) return undefined;
+export function checksBeforeCommitStep(workflow: Pick<WorkflowRecord, "steps" | "uses">): WorkflowStepDef | undefined {
+  if (workflow.uses.repos.picked === "read") return undefined;
   return workflow.steps.findLast((step) => step.doneWhen !== "reviewer approves");
 }
 
 /**
- * Whether a step after this one runs check commands: `listed` when a later step is a `checks pass`
- * step or lists commands of its own, `repo` when the step that comes before the commit takes the repo's.
+ * The commands of the last `checks pass` step before this one when it lists its own: the step before
+ * the commit runs those, so what it changes is checked by the commands the workflow chose, not by the repo's.
  */
-export function laterChecks(workflow: Pick<WorkflowRecord, "steps" | "uses" | "finish">, stepId: StepId): "listed" | "repo" | undefined {
+export function ownChecksBefore(workflow: Pick<WorkflowRecord, "steps">, stepId: StepId): readonly string[] | undefined {
+  const at = workflow.steps.findIndex((step) => step.id === stepId);
+  const earlier = workflow.steps.slice(0, Math.max(at, 0)).findLast((step) => step.doneWhen === "checks pass");
+  return earlier?.checks !== undefined && "commands" in earlier.checks ? earlier.checks.commands : undefined;
+}
+
+/** Whether finishing the item commits: the workflow finishes with a commit or a pull request. */
+export const finishCommits = (workflow: Pick<WorkflowRecord, "finish">): boolean => workflow.finish.some((finish) => finish === "commit" || finish === "pull-request");
+
+/**
+ * Whether a step after this one runs check commands: `listed` when a later step is a `checks pass`
+ * step or lists commands of its own (the step before the commit counts when a `checks pass` step before
+ * it lists some), `repo` when the step before the commit takes the repo's.
+ */
+export function laterChecks(workflow: Pick<WorkflowRecord, "steps" | "uses">, stepId: StepId): "listed" | "repo" | undefined {
   const at = workflow.steps.findIndex((step) => step.id === stepId);
   if (at < 0) return undefined;
   const later = workflow.steps.slice(at + 1);
   if (later.some((step) => step.doneWhen === "checks pass" || (step.checks !== undefined && "commands" in step.checks))) return "listed";
   const before = checksBeforeCommitStep(workflow);
-  return before !== undefined && later.includes(before) ? "repo" : undefined;
+  if (before === undefined || !later.includes(before)) return undefined;
+  return ownChecksBefore(workflow, before.id) !== undefined ? "listed" : "repo";
 }

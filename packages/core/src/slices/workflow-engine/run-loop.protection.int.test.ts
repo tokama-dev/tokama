@@ -670,14 +670,13 @@ describe("run loop: protection", () => {
     expect(await plain(repo.path, "show", `${commitOf(id)}:app.txt`)).toBe("fixed\npolished");
   });
 
-  it("Finish asks before leaving out changes a step made after the checks, and commits only the checked tree", SLOW, async () => {
-    // The repo lists no checks, so the last step runs none: its change is the one nothing checked.
-    setRepo({ ...repo, checks: [] });
-    const loop = engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "fixed\nunchecked\n" })]));
-    const id = await start(loop, workflow([QUIET_CHECKED, { id: "polish" }]));
-    expect(openDecision(id)).toMatchObject({ kind: "tamper", detail: expect.stringContaining("app.txt") });
-    await answer(loop, id, "commit_checked_tree");
-    expect(await plain(repo.path, "show", `${commitOf(id)}:app.txt`)).toBe("fixed");
+  it("a step made after a checks step with its own commands is checked by those commands: what it breaks is not committed, what it keeps is", SLOW, async () => {
+    setRepo({ ...repo, checks: ["true"] });
+    const broken = await start(engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "polished away\n" })])), workflow([QUIET_CHECKED, { id: "polish" }]));
+    expect(item(broken).outcome).toBeUndefined();
+    expect(item(broken).steps[1]?.attempts[0]?.result).toBe("failed");
+    const kept = await start(engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "fixed\npolished\n" })])), workflow([QUIET_CHECKED, { id: "polish" }]));
+    expect(await plain(repo.path, "show", `${commitOf(kept)}:app.txt`)).toBe("fixed\npolished");
   });
 
   it("refuses a reviewer that uses the same agent as the step it reviews", SLOW, async () => {
@@ -756,20 +755,16 @@ describe("run loop: review fixes", () => {
     expect(reviewer.calls[0]!.request.prompt).not.toContain("checks run");
   });
 
-  it("build, docs, review: a step that changed files after the checks sends the reviewer to the checked tree, so the check block is true of what it reviews", SLOW, async () => {
-    // The repo lists no checks, so docs runs none and its change is the unchecked one.
+  it("build, docs, review: docs runs the build step's commands on its own tree, so the check block is true of what the reviewer reviews", SLOW, async () => {
     setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED), edits({ "docs.md": "How it works.\n" })]);
     const reviewer = fakeRuntime([says("Looks good.\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
     const id = await start(loop, workflow([QUIET_CHECKED, { id: "docs" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" }]));
-    // The engine asks first: the reviewer reviews only the checked tree, never the docs change.
-    expect(openDecision(id)).toMatchObject({ kind: "tamper", stepId: "review", detail: expect.stringContaining("docs.md") });
-    expect(reviewer.calls).toHaveLength(0);
-    await answer(loop, id, "use_recorded_tree");
+    expect(openDecision(id)).toBeUndefined();
     const prompt = reviewer.calls[0]!.request.prompt;
-    expect(prompt).toContain("Checks of step build on the tree you review:");
-    expect(prompt).not.toContain("docs.md");
+    expect(prompt).toContain("Checks of step docs on the tree you review:");
+    expect(prompt).toContain("docs.md");
   });
 
   it("a cloud reviewer with summary-after-approval is refused, and no check command is sent", SLOW, async () => {

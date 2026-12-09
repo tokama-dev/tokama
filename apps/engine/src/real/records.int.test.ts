@@ -433,25 +433,28 @@ describe("toItemRecord", () => {
         { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed" },
         { type: "decision_opened", decisionId: DECISION, kind: "plan_approval", stepId: FIX, choices: [{ id: "approve", label: "Approve" }], tree: "a".repeat(40), change: { files: 1 } },
       ]);
-    const hasChecks = () => true;
-
-    it("is repo when the step before the commit takes the repo's checks and the repo lists some", () => {
-      const record = toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"] }), hasChecks)!;
+    it("is repo when the step before the commit takes the repo's checks, whether or not the repo lists some: the desktop decides with its live setup", () => {
+      const record = toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"] }))!;
       expect(record.decision?.laterChecks).toBe("repo");
       expect(parseItemRecord(record).ok).toBe(true);
     });
 
-    it("is not sent for a repo with no checks, or when the engine cannot tell", () => {
-      expect(toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"] }), () => false)!.decision).not.toHaveProperty("laterChecks");
-      expect(toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"] }))!.decision).not.toHaveProperty("laterChecks");
+    it("is listed when a later step checks", () => {
+      expect(toItemRecord(approval({ doneWhens: ["you approve", "checks pass"] }))!.decision?.laterChecks).toBe("listed");
     });
 
-    it("is listed when a later step checks, whatever the repo lists", () => {
-      expect(toItemRecord(approval({ doneWhens: ["you approve", "checks pass"] }), () => false)!.decision?.laterChecks).toBe("listed");
-    });
-
-    it("is not sent when no later step runs checks: a workflow that does not commit", () => {
-      expect(toItemRecord(approval({ doneWhens: ["you approve", "agent finishes"], finish: ["findings"] }), hasChecks)!.decision).not.toHaveProperty("laterChecks");
+    it("is not sent for the step before the commit itself, which runs its checks before its own question", () => {
+      const item = append(created({ doneWhens: ["agent finishes", "you approve"] }), [
+        { type: "step_started", stepId: FIX },
+        { type: "attempt_started", stepId: FIX, attempt: 1 },
+        { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed" },
+        { type: "step_ended", stepId: FIX, result: "passed" },
+        { type: "step_started", stepId: REVIEW },
+        { type: "attempt_started", stepId: REVIEW, attempt: 1 },
+        { type: "attempt_ended", stepId: REVIEW, attempt: 1, result: "passed" },
+        { type: "decision_opened", decisionId: DECISION, kind: "plan_approval", stepId: REVIEW, choices: [{ id: "approve", label: "Approve" }], tree: "a".repeat(40), change: { files: 1 } },
+      ]);
+      expect(toItemRecord(item)!.decision).not.toHaveProperty("laterChecks");
     });
   });
 

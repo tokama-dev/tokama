@@ -862,12 +862,12 @@ describe("run loop: checks before the commit question", () => {
     expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
   });
 
-  it("a tree that passed other commands is checked with the repo's commands", SLOW, async () => {
+  it("a tree that passed a checks step's own commands is not checked again with the repo's: the step before the commit takes those commands", SLOW, async () => {
     withChecks("grep -q fixed app.txt", "grep -c fixed app.txt");
     const loop = engine(fakeRuntime([edits(FIXED), says("Nothing more to change.")]));
     const id = await start(loop, workflow([QUIET_CHECKED, CHANGE]));
-    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check grep -q fixed app.txt passed", "check grep -q fixed app.txt passed", "check grep -c fixed app.txt passed"]);
-    expect(item(id).steps[1]?.attempts[0]?.checks).toHaveLength(2);
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check grep -q fixed app.txt passed"]);
+    expect(item(id).steps[1]?.attempts[0]?.checks).toHaveLength(0);
   });
 
   it("a check that the command policy refuses is a failed check on the question, not a stop of the item; its log says why", SLOW, async () => {
@@ -965,6 +965,43 @@ describe("run loop: the step before the commit runs the repo's checks, whatever 
     expect(checkLines(id)).toEqual([]);
     expect(item(id).state).toBe("done");
     expect(item(id).outcome?.commits).toHaveLength(1);
+  });
+
+  it("finish: [findings] or [document] with edit access commits through finish() too: a failing check commits nothing", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    for (const finish of ["findings", "document"]) {
+      const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([{ id: "build" }], { finish: [finish] }));
+      expect(checkLines(id)).toEqual([`check ${CHECK} exit 1`]);
+      expect(item(id).steps[0]?.attempts[0]?.result).toBe("failed");
+      expect(item(id).outcome).toBeUndefined();
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(item(id).worktrees[0]?.baseCommit);
+    }
+  });
+
+  it("a last step that changes nothing runs no check, and one on a tree the commands already passed on runs none again", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const none = await start(engine(fakeRuntime([says("Nothing to change.")])), workflow([{ id: "scope" }], { finish: ["findings"] }));
+    expect(checkLines(none)).toEqual([]);
+    expect(item(none).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    const again = await start(engine(fakeRuntime([edits(FIXED), says("Nothing more.")])), workflow([{ ...BUILD_CHECKED, checks: { from: "repo" } }, { id: "polish" }]));
+    expect(checkLines(again)).toEqual([`check ${CHECK} passed`]);
+    expect(item(again).steps[1]?.attempts[0]?.tree).toBe(item(again).steps[0]?.attempts[0]?.tree);
+    expect(item(again).state).toBe("done");
+  });
+
+  it("a last step after a checks step with its own commands runs those commands, not the repo's", SLOW, async () => {
+    setRepo({ ...repo, checks: ["true"] });
+    const id = await start(engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "polished away\n" })])), workflow([QUIET_CHECKED, { id: "polish" }]));
+    expect(checkLines(id)).toEqual([`check ${CHECK} passed`, `check ${CHECK} exit 1`]);
+    expect(item(id).steps[1]?.attempts[0]).toMatchObject({ result: "failed" });
+    expect(item(id).outcome).toBeUndefined();
+  });
+
+  it("finish: [pull-request] with a last step you approve says a commit follows the approval", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["pull-request"] }));
+    expect(openDecision(id)?.detail).toContain("Nothing is committed until you approve");
+    expect(openDecision(id)?.choices.map((c) => c.label)).toContain("Approve and commit");
   });
 
   it("a step before the last runs no checks of its own", SLOW, async () => {

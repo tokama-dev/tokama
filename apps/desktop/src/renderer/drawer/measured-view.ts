@@ -26,8 +26,9 @@ export function checkedRow(item: Pick<ItemRecord, "steps" | "repoIds">, decision
     }
     const earlier = decision.checked === undefined ? undefined : item.steps[decision.checked.stepIndex]?.attempts?.find((candidate) => candidate.attempt === decision.checked!.attempt)?.checks;
     if (earlier === undefined || earlier.length === 0) {
-      if (decision.laterChecks !== undefined) return { key: "checked", label, mark: MARKS.none, text: "Checks run in a later step" };
       const repo = setup?.repos.find((candidate) => candidate.id === item.repoIds[0]);
+      // `repo` names a later step that takes the repo's commands: it runs something only while the repo lists some, read from the live setup.
+      if (decision.laterChecks === "listed" || (decision.laterChecks === "repo" && repo !== undefined && repo.checks.length > 0)) return { key: "checked", label, mark: MARKS.none, text: "Checks run in a later step" };
       if (repo !== undefined && repo.checks.length > 0) return { key: "checked", label, mark: MARKS.warn, text: "No checks ran · no step of this workflow runs them" };
       return { key: "checked", label, mark: MARKS.warn, text: "No checks ran", detail: "no check commands to run for this repo", ...(repo !== undefined && repo.checks.length === 0 && { addChecks: true }) };
     }

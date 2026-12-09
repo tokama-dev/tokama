@@ -63,6 +63,16 @@ describe("the Flags block", () => {
     expect(onSelect).toHaveBeenCalledWith("checks_off");
   });
 
+  it("draws a pressed state only when the caller says which flag is picked: a list that only opens a flag has none", () => {
+    const pressed = () => $$("button.flag-row").map((row) => row.getAttribute("aria-pressed"));
+    act(() => root.render(<FlagsBlock change={change()} onSelect={vi.fn()} />));
+    expect(pressed()).toEqual([null, null, null, null]);
+    act(() => root.render(<FlagsBlock change={change()} selected={undefined} onSelect={vi.fn()} />));
+    expect(pressed()).toEqual(["false", "false", "false", "false"]);
+    act(() => root.render(<FlagsBlock change={change()} selected="checks_off" onSelect={vi.fn()} />));
+    expect(pressed()).toEqual(["true", "false", "false", "false"]);
+  });
+
   it("says no flags in one green line, and adds what was not scanned instead of an all clear", () => {
     act(() => root.render(<FlagsBlock change={change({ flags: [] })} />));
     expect(text(".flags-none")).toBe("✓No flags on this change");
@@ -139,6 +149,13 @@ describe("the measured rows of a commit approval", () => {
     } as unknown as Partial<ItemRecord>);
     expect(measuredRows(draft, { stepIndex: 0, laterChecks: "listed" })[0]).toMatchObject({ mark: { symbol: "–" }, text: "Checks run in a later step" });
     expect(measuredRows(draft, { stepIndex: 0, laterChecks: "repo" }, setupWith(["pnpm test"]))[0]).toMatchObject({ text: "Checks run in a later step" });
+  });
+
+  it("follows the live setup for a later step that takes the repo's checks: none now, then added after the record was made", () => {
+    const draft = record([], { steps: [{ name: "Draft", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] }, { name: "Final", doneWhen: "agent finishes", attempts: [] }] } as unknown as Partial<ItemRecord>);
+    const decision = { stepIndex: 0, laterChecks: "repo" } as const;
+    expect(measuredRows(draft, decision, setupWith([]))[0]).toMatchObject({ text: "No checks ran", addChecks: true });
+    expect(measuredRows(draft, decision, setupWith(["pnpm test"]))[0]).toMatchObject({ text: "Checks run in a later step" });
   });
 
   it("never says a later step runs checks when the engine did not: the repo has checks no step runs, or has none", () => {
