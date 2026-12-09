@@ -16,6 +16,7 @@ export {
   parseNumstatRenames,
   parseStatus,
   parseWorktreeList,
+  type CrlfConfig,
   type DiffEntry,
   type Git,
   type GitView,

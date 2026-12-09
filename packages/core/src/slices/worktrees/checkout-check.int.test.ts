@@ -2,8 +2,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createGit, type Git } from "../../kernel/git/index.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGit, type CrlfConfig, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import { differingFiles } from "./checkout-check.js";
 
@@ -41,13 +41,13 @@ async function plain(...args: string[]): Promise<string> {
 }
 
 /** The files that differ between `from` and `to` as the checkout holds them now (the checkout is at `to`). */
-const check = async (from = first, to = second, crlfByConfig?: boolean) => {
-  const read = crlfByConfig === undefined ? await git.crlfFromConfig(repo) : undefined;
-  const result = await differingFiles(git, repo, from, to, crlfByConfig ?? (read!.ok && read!.value));
+const check = async (from = first, to = second, config?: CrlfConfig | null) => {
+  const read = config === undefined ? await git.crlfFromConfig(repo) : undefined;
+  const result = await differingFiles(git, repo, from, to, config === undefined ? (read!.ok ? read!.value : null) : config);
   if (!result.ok) throw new Error(result.error);
   return result.value;
 };
-const differ = async (from = first, to = second, crlfByConfig?: boolean) => (await check(from, to, crlfByConfig)).differing;
+const differ = async (from = first, to = second, config?: CrlfConfig | null) => (await check(from, to, config)).differing;
 
 /** Commits the files (a null removes one) and returns the commit; the checkout is then at it. */
 async function commit(files: Record<string, string | null>): Promise<string> {
@@ -365,7 +365,7 @@ describe("differingFiles", () => {
         writeFileSync(join(home, ".gitconfig"), '[core]\n\teol = "crlf "\n');
         const [base, third] = await setup("* text\n");
         expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(mixedBlob);
-        expect(await git.crlfFromConfig(repo)).toEqual({ ok: true, value: false });
+        expect(await git.crlfFromConfig(repo)).toEqual({ ok: true, value: { crlf: false, attributesFile: undefined } });
         writeFileSync(join(repo, "mixed.txt"), converted);
         expect(await differ(base, third)).toEqual(["mixed.txt"]);
       });
@@ -375,7 +375,7 @@ describe("differingFiles", () => {
         await plain("config", "include.path", "../.gitconfig");
         const base = await commit({ ".gitattributes": "* text\n" });
         const before = await git.crlfFromConfig(repo);
-        expect(before).toEqual({ ok: true, value: false });
+        expect(before).toEqual({ ok: true, value: { crlf: false, attributesFile: undefined } });
         // The move rewrites the included file to turn autocrlf on, and git writes the mixed blob as it is (the old config was read).
         for (const [path, id] of [[".gitconfig", await rawBlob("[core]\n\tautocrlf = true\n")], ["mixed.txt", await rawBlob(mixedBlob)]] as const) {
           await plain("update-index", "--add", "--cacheinfo", `100644,${id},${path}`);
@@ -384,9 +384,64 @@ describe("differingFiles", () => {
         const third = await plain("rev-parse", "HEAD");
         await plain("reset", "-q", "--hard", base);
         await plain("checkout", "-q", third);
-        expect(await git.crlfFromConfig(repo)).toEqual({ ok: true, value: true });
+        expect(await git.crlfFromConfig(repo)).toEqual({ ok: true, value: { crlf: true, attributesFile: undefined } });
         writeFileSync(join(repo, "mixed.txt"), converted);
-        expect(await differ(base, third, before.ok && before.value)).toEqual(["mixed.txt"]);
+        expect(await differ(base, third, before.ok ? before.value : null)).toEqual(["mixed.txt"]);
+      });
+
+      describe("core.attributesFile", () => {
+        /** The base commit tracks `rules` (empty) and config names it; the item then adds the mixed blob, and rewrites `rules` when `change` is set. */
+        const attributesSetup = async (named: string, change: boolean): Promise<[string, string]> => {
+          const base = await commit({ rules: change ? "" : "* text eol=crlf\n" });
+          await plain("config", "core.attributesFile", named);
+          const files: Record<string, string> = { "mixed.txt": await rawBlob(mixedBlob) };
+          if (change) {
+            files["rules"] = await rawBlob("* text eol=crlf\n");
+            // The file in the checkout matches the commit, so that git can move between the two commits.
+            writeFileSync(join(repo, "rules"), "* text eol=crlf\n");
+          }
+          return [base, await commitRaw(files)];
+        };
+
+        it("gives no excuse for the converted file when the item changes the tracked file the config names", SLOW, async () => {
+          const [base, third] = await attributesSetup("rules", true);
+          // git wrote the blob with the attributes that held before the move; the forger writes the copy the new attributes would give.
+          expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(mixedBlob);
+          writeFileSync(join(repo, "mixed.txt"), converted);
+          // Without the named file in the config read, the forged copy is excused, so the rule is what names it.
+          expect(await differ(base, third, { crlf: false, attributesFile: undefined })).toEqual([]);
+          expect(await git.crlfFromConfig(repo)).toEqual({ ok: true, value: { crlf: false, attributesFile: join(repo, "rules") } });
+          expect(await differ(base, third)).toEqual(["mixed.txt"]);
+        });
+
+        it("names the converted file when the read failed", SLOW, async () => {
+          const [base, third] = await attributesSetup("rules", false);
+          expect(await differ(base, third, { crlf: false, attributesFile: undefined })).toEqual([]);
+          expect(await differ(base, third, null)).toEqual(["mixed.txt"]);
+        });
+
+        it("still excuses the converted file when the named file is not among the item's changes (control)", SLOW, async () => {
+          const [base, third] = await attributesSetup("rules", false);
+          expect(readFileSync(join(repo, "mixed.txt"), "latin1")).toBe(converted);
+          expect(await differ(base, third)).toEqual([]);
+        });
+
+        it("reads the path as git does: from the repo root, `~/` as HOME, `:(optional)` dropped, and refuses what it cannot resolve", SLOW, async () => {
+          const read = async (value: string) => {
+            await plain("config", "core.attributesFile", value);
+            return git.crlfFromConfig(repo);
+          };
+          expect(await read("sub/rules")).toEqual({ ok: true, value: { crlf: false, attributesFile: join(repo, "sub", "rules") } });
+          expect(await read(":(optional)rules")).toEqual({ ok: true, value: { crlf: false, attributesFile: join(repo, "rules") } });
+          vi.stubEnv("HOME", home);
+          try {
+            expect(await read("~/rules")).toEqual({ ok: true, value: { crlf: false, attributesFile: join(home, "rules") } });
+          } finally {
+            vi.unstubAllEnvs();
+          }
+          expect((await read("~bob/rules")).ok).toBe(false);
+          expect((await read("%(prefix)/rules")).ok).toBe(false);
+        });
       });
 
       it("names the converted copy under `-crlf eol=crlf` (the legacy attribute makes the path binary, and git ignores eol)", SLOW, async () => {
