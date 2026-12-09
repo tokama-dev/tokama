@@ -57,6 +57,13 @@ describe("Segmented", () => {
     expect([...container.querySelectorAll(".segmented-count")].map((count) => count.getAttribute("data-tone"))).toEqual([null, "fail"]);
   });
 
+  it("marks the group compact only when asked", () => {
+    act(() => root.render(<Segmented options={OPTIONS} value="a" onChange={() => undefined} label="Letters" size="compact" />));
+    expect(container.querySelector(".segmented")?.classList.contains("segmented-compact")).toBe(true);
+    act(() => root.render(<Segmented options={OPTIONS} value="a" onChange={() => undefined} label="Letters" />));
+    expect(container.querySelector(".segmented")?.classList.contains("segmented-compact")).toBe(false);
+  });
+
   it("names the group with `label` when nothing else does", () => {
     act(() => root.render(<Segmented options={OPTIONS} value="b" onChange={() => undefined} label="Pick a letter" />));
     const group = container.querySelector('[role="radiogroup"]')!;

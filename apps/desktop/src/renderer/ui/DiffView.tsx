@@ -340,6 +340,7 @@ function FilePanel({ file, where, columns, layout, split, onSplit, onExpand, ope
         {hidden === undefined && layout === "wide" && (
           <Segmented
             className="dv-switch"
+            size="compact"
             label={TEXT.diffView}
             value={split ? "split" : "unified"}
             onChange={(value) => onSplit(value === "split")}

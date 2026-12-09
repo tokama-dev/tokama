@@ -310,7 +310,7 @@ flow("Answer N pulses once when it arrives and never with reduced motion; its wo
 flow("a kanban card that waits for you opens the full view and Esc brings the drawer back; a card that runs keeps the drawer", async ({ page, resize }) => {
   await resize(1440, 900);
   await sidebarRow(page, "Plan and build").click();
-  await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Board" }).click();
   await page.locator(".columns").waitFor();
   const card = (title: string) => page.locator(".card", { has: page.locator(".card-title", { hasText: title }) });
   // The card's whole body opens the full view; no drawer comes first.

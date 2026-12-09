@@ -146,6 +146,7 @@ function LayoutSwitch({ layout, onChange }: { readonly layout: Layout; readonly 
   return (
     <Segmented
       className="layout"
+      size="compact"
       label={TEXT.layout}
       value={layout}
       onChange={onChange}

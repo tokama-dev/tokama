@@ -25,9 +25,11 @@ export interface SegmentedProps<T extends string> {
   /** What the group chooses, for screen readers, when no element names it. */
   readonly label?: string | undefined;
   readonly className?: string | undefined;
+  /** `compact` is the 28px row of a filter bar, in place of the full control height. */
+  readonly size?: "compact" | undefined;
 }
 
-export function Segmented<T extends string>({ options, value, onChange, labelledBy, label, className }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ options, value, onChange, labelledBy, label, className, size }: SegmentedProps<T>) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = options.findIndex((option) => option.value === value);
     const last = options.length - 1;
@@ -43,7 +45,7 @@ export function Segmented<T extends string>({ options, value, onChange, labelled
     event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[index]?.focus();
   };
   return (
-    <div className={["segmented", className].filter(Boolean).join(" ")} role="radiogroup" aria-labelledby={labelledBy} aria-label={labelledBy === undefined ? label : undefined} onKeyDown={onKeyDown}>
+    <div className={["segmented", size === "compact" && "segmented-compact", className].filter(Boolean).join(" ")} role="radiogroup" aria-labelledby={labelledBy} aria-label={labelledBy === undefined ? label : undefined} onKeyDown={onKeyDown}>
       {options.map((option, index) => {
         const chosen = option.value === value;
         // With nothing chosen yet, the first option is the one Tab reaches.

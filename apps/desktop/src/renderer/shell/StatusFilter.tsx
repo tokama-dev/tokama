@@ -53,6 +53,7 @@ export function StatusFilter({ items, finishedCounts, filter, now, onChange, sea
     <div className="filter-bar">
       <Segmented
         className="status-segments"
+        size="compact"
         label={TEXT.group}
         value={filter.status}
         onChange={(status) => onChange({ status })}

@@ -235,13 +235,13 @@ flow("switches status filters, workflow and repo views, and List and Board", asy
   await page.locator("h1", { hasText: "Plan and build" }).waitFor();
   await expect.poll(() => page.locator(".pl-row").count()).toBeGreaterThan(0);
   await expect.poll(() => page.locator(".pl-workflow").allTextContents()).toSatisfy((names: string[]) => names.every((name) => name === "Plan and build"));
-  const layout = page.getByRole("group", { name: "Layout" });
-  await layout.getByRole("button", { name: "Board" }).click();
+  const layout = page.getByRole("radiogroup", { name: "Layout" });
+  await layout.getByRole("radio", { name: "Board" }).click();
   await expect
     .poll(() => page.locator(".column-heading .column-name").allTextContents(), { message: "the workflow's columns" })
     .toEqual(["Queued", "Plan", "Build", "Run checks", "Review", "Done"]);
   expect(await page.locator(".pl-row").count()).toBe(0);
-  await layout.getByRole("button", { name: "List" }).click();
+  await layout.getByRole("radio", { name: "List" }).click();
   await page.locator(".pipeline-list").waitFor();
   expect(await page.locator(".columns").count()).toBe(0);
 

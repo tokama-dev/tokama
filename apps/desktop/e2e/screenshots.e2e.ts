@@ -10,7 +10,7 @@ flow("takes screenshots of the list, workflow board, drawer, New work and an emp
   await screenshot("1-list");
 
   await sidebarRow(page, "Plan and build").click();
-  await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Board" }).click();
   await page.locator(".columns").waitFor();
   await screenshot("2-workflow-board");
 

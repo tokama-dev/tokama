@@ -98,7 +98,7 @@ flow("shows a pull request that was merged on the code host as PR #131 merged, w
 flow("shows a pull request that was merged on the code host as PR #131 merged on the board card", async ({ page, screenshot }) => {
   // The board exists only in a workflow's view, and Done at the 30 days range keeps the item in view at any time of day.
   await sidebarRow(page, "Quick change").click();
-  await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Board" }).click();
   await page.locator(".columns").waitFor();
   await segment(page, "Done").click();
   await page.locator(".range").selectOption("30d");
