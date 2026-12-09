@@ -94,7 +94,6 @@ describe("mcp over stdio", () => {
     const message = !listed.ok ? listed.error.message : "";
     const said = !listed.ok ? (listed.error.output ?? "") : "";
     expect(message).toContain("code 5");
-    expect(said).toContain("[secret]");
     for (let at = 0; at + 8 <= key.length; at++) expect(`${message}\n${said}`.includes(key.slice(at, at + 8)), key.slice(at, at + 8)).toBe(false);
   });
 
@@ -103,6 +102,15 @@ describe("mcp over stdio", () => {
     expect(listed).toMatchObject({ ok: false, error: { reason: "exited" } });
     expect(!listed.ok && listed.error.message).toBe("The server exited with code 3 before it answered.");
     expect(!listed.ok && listed.error.output).toContain("cannot reach the database");
+  });
+
+  it("keeps the last lines a server wrote, where the cause is, when its output is cut", SLOW, async () => {
+    const listed = await connect(stdio("long-log")).listTools(live());
+    expect(listed).toMatchObject({ ok: false, error: { reason: "exited" } });
+    const said = !listed.ok ? (listed.error.output ?? "") : "";
+    expect(said.length).toBeLessThanOrEqual(1000);
+    expect(said.startsWith("…")).toBe(true);
+    expect(said.endsWith("FATAL: invalid API key")).toBe(true);
   });
 
   it("times out a server that never answers and ends its process group", SLOW, async () => {

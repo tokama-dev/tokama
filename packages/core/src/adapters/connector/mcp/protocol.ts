@@ -28,8 +28,8 @@ export function plain(text: string, max: number, secrets: readonly Secret[]): st
   return cutText(scrubTokens(scrubSecrets(text, secrets)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim(), max);
 }
 
-/** What a server said, as plain text that keeps its line breaks: other control characters become spaces, runs of blank lines shrink to one, then it is cut. Secrets are hidden before the cut. */
-export function plainLines(text: string, max: number, secrets: readonly Secret[]): string {
+/** What a server said, as plain text that keeps its line breaks: other control characters become spaces, runs of blank lines shrink to one, then it is cut, keeping the start or, with `keep: "tail"`, the end. Secrets are hidden before the cut. */
+export function plainLines(text: string, max: number, secrets: readonly Secret[], keep: "head" | "tail" = "head"): string {
   const cleaned = scrubTokens(scrubSecrets(text, secrets))
     .replace(/\r\n?/g, "\n")
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => (char === "\n" ? char : " "))
@@ -37,12 +37,12 @@ export function plainLines(text: string, max: number, secrets: readonly Secret[]
     .map((line) => line.trimEnd())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n");
-  return cutText(cleaned.trim(), max);
+  return cutText(cleaned.trim(), max, { keep });
 }
 
-/** A failure with the server's own words kept apart from the sentence about it. */
-export const faultWithOutput = (reason: ConnectorReason, message: string, said: string, secrets: readonly Secret[]): ConnectorError => {
-  const output = plainLines(said, MAX_TEST_OUTPUT, secrets);
+/** A failure with the server's own words kept apart from the sentence about it. `keep` says which end of long words stays; the end of a log holds the cause. */
+export const faultWithOutput = (reason: ConnectorReason, message: string, said: string, secrets: readonly Secret[], keep: "head" | "tail" = "head"): ConnectorError => {
+  const output = plainLines(said, MAX_TEST_OUTPUT, secrets, keep);
   return { ...fault(reason, message), ...(output === "" ? {} : { output }) };
 };
 

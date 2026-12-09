@@ -148,5 +148,5 @@ function ended(result: RunResult, server: StdioServer, said: { stderr: string; n
   const message = result.exitCode !== null ? `The server exited with code ${result.exitCode} before it answered.` : `The server was stopped by the signal ${result.signal ?? "unknown"} before it answered.`;
   // What it printed that is not MCP comes after what it wrote to stderr, cut shorter so it cannot push the stderr out.
   const printed = plainLines(said.noise, 150, secrets);
-  return faultWithOutput("exited", message, `${said.stderr.trim()}${printed === "" ? "" : `\n${printed}`}`, secrets);
+  return faultWithOutput("exited", message, `${said.stderr.trim()}${printed === "" ? "" : `\n${printed}`}`, secrets, "tail");
 }
