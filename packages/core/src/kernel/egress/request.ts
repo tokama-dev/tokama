@@ -92,6 +92,8 @@ export interface DeleteOptions {
   readonly url: URL;
   readonly headers: Readonly<Record<string, string>>;
   readonly timeoutMs: number;
+  /** When it aborts, the request ends at once (and one that is aborted already is not sent). */
+  readonly signal?: AbortSignal;
   readonly clock?: Clock;
   readonly fetch?: typeof fetch;
 }
@@ -102,10 +104,12 @@ export interface DeleteOptions {
  * `undefined`. The reply body is not read. Same destination rules as `postJson`.
  */
 export async function sendDelete(options: DeleteOptions): Promise<number | undefined> {
-  if (!allowedUrl(options.url)) return undefined;
+  if (!allowedUrl(options.url) || options.signal?.aborted === true) return undefined;
   const clock = options.clock ?? systemClock;
   const controller = new AbortController();
   const timer = clock.setTimeout(() => controller.abort(), options.timeoutMs);
+  const cancel = () => controller.abort();
+  options.signal?.addEventListener("abort", cancel, { once: true });
   try {
     const response = await (options.fetch ?? fetch)(options.url, { method: "DELETE", headers: { ...options.headers }, redirect: "manual", credentials: "omit", signal: controller.signal });
     await response.body?.cancel().catch(() => {});
@@ -113,6 +117,7 @@ export async function sendDelete(options: DeleteOptions): Promise<number | undef
   } catch {
     return undefined;
   } finally {
+    options.signal?.removeEventListener("abort", cancel);
     clock.clearTimeout(timer);
   }
 }

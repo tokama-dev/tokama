@@ -22,11 +22,15 @@ describe("secretKey", () => {
 });
 
 describe("secretLookingProblem", () => {
-  it.each(["PGPASSWORD", "MYSQL_PWD", "DATABASE_URL", "REDIS_URL", "MONGODB_URI", "GITHUB_PAT", "API_KEY", "AUTH_TOKEN"])("refuses %s as a plain variable", (name) => {
+  it.each(["PGPASSWORD", "MYSQL_PWD", "DATABASE_URL", "DB_URL", "GITHUB_PAT", "GITLAB_PAT", "DB_PASS", "SMTP_PASSWD", "DB_PASSWORD", "API_KEY", "AUTH_TOKEN", "CLIENT_SECRET"])("refuses %s as a plain variable", (name) => {
     expect(secretLookingProblem(name, "environment variable")).toContain("List it as a secret");
   });
 
-  it.each(["LOG_LEVEL", "PGSSLMODE", "PGHOST", "PATH", "PATTERN", "HOME_URL", "TOKENIZERS_PARALLELISM"])("lets %s pass", (name) => {
+  it.each([
+    "LOG_LEVEL", "PGSSLMODE", "PGHOST", "PGUSER", "PGPASSFILE", "PGSERVICE", "PATH", "PATTERN", "PATCH_MODE", "BASE_PATH", "HOME_URL", "TOKENIZERS_PARALLELISM", "DB_HOST", "DB_CONNECTION_TIMEOUT",
+    "DB_CONNECTION", "MYSQL_CONNECTION", "ODBC_DSN", "ORACLE_DSN", "SENTRY_DSN", "PASSWORDLESS", "PASSWORDLESS_LOGIN", "PAT_EXPIRY", "DYNAMODB_URL", "KAFKA_BROKER_URL", "MQTT_BROKER_URL", "INFLUXDB_URL",
+    "RABBITMQ_URL", "AMQP_URL", "REDIS_URL", "MONGODB_URI",
+  ])("lets %s pass", (name) => {
     expect(secretLookingProblem(name, "environment variable")).toBeUndefined();
   });
 
@@ -39,7 +43,7 @@ describe("secretLookingProblem", () => {
 });
 
 describe("credentialInValueWarning", () => {
-  it.each(["postgresql://app:example@db.local/orders", "https://app:example@orders.local/x", "amqp://u:p@broker.local:5672"])("warns for %s", (value) => {
+  it.each(["postgresql://app:example@db.local/orders", "https://app:example@orders.local/x", "amqp://u:p@broker.local:5672", "redis://:secretpw@cache.local:6379/0"])("warns for %s", (value) => {
     expect(credentialInValueWarning("argument", value)).toBeDefined();
   });
 
@@ -79,6 +83,16 @@ describe("parseConnections", () => {
     const parsed = parseConnections(file(entry));
     expect(parsed.ok).toBe(false);
     expect(!parsed.ok && parsed.error.map((problem) => problem.message).join(" ")).toContain(words);
+  });
+
+  it("names the connection and the field when a plain variable looks like a secret", () => {
+    const parsed = parseConnections(file("    transport: stdio\n    command: x\n    env:\n      PGPASSWORD: x\n"));
+    expect(!parsed.ok && parsed.error.map((problem) => problem.message).join(" ")).toMatch(/Connection 'orders-db', field 'env': .*PGPASSWORD/);
+  });
+
+  it("loads a harmless name that only looks like a credential or a connection string", () => {
+    const parsed = parseConnections(file("    transport: stdio\n    command: x\n    env:\n      DB_CONNECTION: mysql\n      SENTRY_DSN: https://abc@o1.ingest.example.com/1\n      PAT_EXPIRY: soon\n"));
+    expect(parsed.ok).toBe(true);
   });
 
   it("refuses a repeated id and a format it does not know", () => {

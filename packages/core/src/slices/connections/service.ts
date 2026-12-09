@@ -7,7 +7,7 @@ import type { Connector, ConnectorTarget } from "../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { Secret, scrubSecrets, type SecretRef, type SecretStore } from "../../kernel/secrets/index.js";
 import { CONNECTION_TYPE, ConnectionIdSchema, type Connection, type ConnectionTool, type ConnectionSummary } from "../../kernel/schemas/index.js";
-import { cutText } from "../../kernel/text/index.js";
+import { cutText, scrubTokens } from "../../kernel/text/index.js";
 import {
   CONNECTIONS_FILE,
   type ConnectionEntry,
@@ -333,8 +333,6 @@ export async function editConnection(options: ConnectionsOptions, id: string, in
   // The store matters only when this edit stores or deletes a secret.
   const open = checked.value.values.size > 0 || dropped.length > 0 ? await storeCheck(options) : ok(undefined);
   if (!open.ok) return open;
-  const deleted = await deleteKeys(options, id, dropped);
-  if (!deleted.ok) return deleted;
   const stored = await setSecrets(options, id, checked.value, false);
   if (!stored.ok) return stored;
 
@@ -353,7 +351,9 @@ export async function editConnection(options: ConnectionsOptions, id: string, in
     await deleteKeys(options, id, [...checked.value.values.keys()].filter((name) => !before.has(name) || !sameKind).map((name) => checked.value.keys.get(name)!));
     return written;
   }
-  return savedView(options, id, checked.value.warnings);
+  // The file no longer names the dropped secrets, so they go only now: a failed write keeps the old ones in use.
+  const deleted = await deleteKeys(options, id, dropped);
+  return savedView(options, id, deleted.ok ? checked.value.warnings : [...checked.value.warnings, `The connection is saved, but a secret it no longer uses could not be deleted from the OS secret store. ${deleted.error.message}`]);
 }
 
 /** Deletes the connection's secrets from the OS secret store, then its entry. A secret that cannot be deleted stops the removal: nothing is left behind unseen. */
@@ -444,7 +444,7 @@ export async function testConnection(options: TestOptions, id: string): Promise<
     else failure = listed.error.message;
   }
   // Server text is scrubbed here again, whatever the connector did: no secret value is stored or returned.
-  const clean = (text: string) => cutText(scrubSecrets(text, values), 600);
+  const clean = (text: string) => cutText(scrubTokens(scrubSecrets(text, values)), 600);
   let tools: ConnectionTool[] | undefined;
   if (listing !== undefined) {
     const named = listing.map((tool) => tool.name);

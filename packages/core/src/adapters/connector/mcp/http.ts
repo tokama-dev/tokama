@@ -5,7 +5,7 @@ import { postJson, sendDelete, type RequestFailure, type RequestReply } from "..
 import type { ConnectorError } from "../../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../../kernel/result/index.js";
 import type { Secret } from "../../../kernel/secrets/index.js";
-import { fault, MAX_MESSAGE_BYTES, parseMessage, plain, type Message } from "./protocol.js";
+import { fault, MAX_MESSAGE_BYTES, parseMessage, plain, waited, type Message } from "./protocol.js";
 
 /** How long ending the session may take. */
 const END_SESSION_MS = 3_000;
@@ -24,9 +24,6 @@ export interface HttpOptions {
   readonly clock?: Clock;
   readonly fetch?: typeof fetch;
 }
-
-/** The wait in words, as the person set it: a test that ends after 500 ms must not say 20 seconds. */
-const waited = (timeoutMs: number): string => (timeoutMs < 1000 ? `${timeoutMs} ms` : `${Math.round(timeoutMs / 1000)} seconds`);
 
 const failure = (problem: RequestFailure, timeoutMs: number): ConnectorError => {
   switch (problem.kind) {
@@ -138,6 +135,8 @@ export async function withHttp<T>(server: HttpServer, options: HttpOptions, work
         url: new URL(server.url),
         headers: { ...secretHeaders, "mcp-session-id": sessionId, ...(version === undefined ? {} : { "mcp-protocol-version": version }) },
         timeoutMs: END_SESSION_MS,
+        // A Stop (or the timeout) must not wait for a server that does not answer.
+        signal,
         clock,
         ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
       });

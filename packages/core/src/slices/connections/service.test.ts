@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -190,6 +190,19 @@ describe("credentials in plain fields", () => {
 });
 
 describe("editConnection", () => {
+  it("keeps the secret that an edit drops when the file cannot be written", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio({ secretNames: ["API_KEY", "DB_PASSWORD"], secrets: { API_KEY: MARKER, DB_PASSWORD: "pw-1" } }) });
+    chmodSync(home, 0o500);
+    try {
+      const edited = await editConnection(options, "orders-db", stdio({ secretNames: ["API_KEY"], secrets: {} }));
+      expect(edited).toMatchObject({ ok: false, error: { code: "write_failed" } });
+    } finally {
+      chmodSync(home, 0o700);
+    }
+    expect(await has("orders-db", "e-db-password")).toBe(true);
+    expect(file()).toContain("DB_PASSWORD");
+  });
+
   it("refuses a header name Tokama sets before it touches the secret store", async () => {
     await addConnection(options, { id: "app-insights", ...http() });
     const edited = await editConnection(options, "app-insights", http({ secretNames: ["Content-Type"], secrets: { "Content-Type": "x" } }));

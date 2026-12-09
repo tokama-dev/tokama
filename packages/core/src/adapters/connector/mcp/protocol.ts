@@ -5,7 +5,7 @@ import type { ConnectorError, ConnectorReason, ToolInfo } from "../../../kernel/
 import { err, ok, type Result } from "../../../kernel/result/index.js";
 import { MAX_CONNECTION_TOOLS, MAX_TOOL_DESCRIPTION, ToolNameSchema } from "../../../kernel/schemas/index.js";
 import { scrubSecrets, type Secret } from "../../../kernel/secrets/index.js";
-import { cutText } from "../../../kernel/text/index.js";
+import { cutText, scrubTokens } from "../../../kernel/text/index.js";
 
 /** The most bytes of one message, from a server's stdout or an HTTP reply. */
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
@@ -19,9 +19,13 @@ export const fault = (reason: ConnectorReason, message: string): ConnectorError 
   message,
 });
 
+/** The wait in words, as the person set it: a test that ends after 500 ms must not say 20 seconds. */
+export const waited = (timeoutMs: number): string => (timeoutMs < 1000 ? `${timeoutMs} ms` : `${Math.round(timeoutMs / 1000)} seconds`);
+
 /** One message of a server, cleaned to plain text: control characters become spaces, then it is cut. Secrets are hidden before the cut. */
 export function plain(text: string, max: number, secrets: readonly Secret[]): string {
-  return cutText(scrubSecrets(text, secrets).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim(), max);
+  // Exact values first, then the shapes of tokens (a server may echo only a part of a header value).
+  return cutText(scrubTokens(scrubSecrets(text, secrets)).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim(), max);
 }
 
 const message =z.looseObject({ jsonrpc: z.literal("2.0"), id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), result: z.unknown().optional(), error: z.looseObject({ message: z.string().optional() }).optional() });

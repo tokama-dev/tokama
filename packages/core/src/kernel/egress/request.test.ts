@@ -115,6 +115,20 @@ describe("sendDelete", () => {
     expect(received[0]?.body).toBe("");
   });
 
+  it("sends nothing after a stop, and ends at once when the stop comes while it waits", async () => {
+    const { url, received } = await serve(() => undefined);
+    const stopped = new AbortController();
+    stopped.abort();
+    expect(await sendDelete({ url, headers: {}, timeoutMs: 10_000, signal: stopped.signal })).toBeUndefined();
+    expect(received).toHaveLength(0);
+    const later = new AbortController();
+    const started = Date.now();
+    const pending = sendDelete({ url, headers: {}, timeoutMs: 10_000, signal: later.signal });
+    setTimeout(() => later.abort(), 50);
+    expect(await pending).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   it("returns undefined for an address that is not allowed, a server that does not answer, and a network failure", async () => {
     expect(await sendDelete({ url: new URL("http://mcp.example.com/mcp"), headers: {}, timeoutMs: 1000 })).toBeUndefined();
     const { url } = await serve(() => undefined);

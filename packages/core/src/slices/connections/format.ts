@@ -58,9 +58,13 @@ export function secretKeys(kind: SecretKind, names: readonly string[]): Result<R
 const shown = (text: string): string => text.replace(/[^\x20-\x7e]/g, "?").slice(0, 60);
 
 // Names that say a value is a secret. Such a value must be a secret name (its value goes to the OS secret store), never a plain value in the file.
-// `passw(or)?d` matches inside a name (`PGPASSWORD`). A connection string (`DATABASE_URL`) and a personal access token (`GITHUB_PAT`) hold a credential too.
+// Only names that clearly hold a credential. A word counts as a whole segment between `_` or `-`,
+// so `PASSWORDLESS`, `TOKENIZERS_PARALLELISM` and `PAT_EXPIRY` pass. Also `PGPASSWORD`, a personal
+// access token (`GITHUB_PAT`, `PAT` as the last segment) and the connection string of a database
+// (`DATABASE_URL`). Broader names (`REDIS_URL`, `ODBC_DSN`, `DB_CONNECTION`, a broker URL) pass:
+// the value is what shows a credential there, and `credentialInValueWarning` looks at the value.
 const SECRET_LOOKING =
-  /passw(or)?d|(^|[_-])(secret|token|pwd|credentials?|api[_-]?key|access[_-]?key|private[_-]?key|auth|authorization|bearer|cookie|session|pat|dsn)([_-]|$)|[_-]key$|(database|db|redis|mongo(db)?|postgres(ql)?|mysql|amqp|broker)[_-]?(url|uri|dsn|conn(ection)?([_-]?string)?)$/i;
+  /(^|[_-])(secret|token|pwd|passw(or)?d|pass|credentials?|api[_-]?key|access[_-]?key|private[_-]?key|auth|authorization|bearer|cookie|session)([_-]|$)|[_-]key$|(^|[_-])pat$|^pgpassword$|^(database|db)[_-]?(url|uri)$/i;
 
 /**
  * Why a plain environment variable or query parameter of this name is refused, or undefined. A
@@ -74,7 +78,8 @@ export function secretLookingProblem(name: string, where: "environment variable"
 }
 
 // `scheme://user:password@host`: a credential inside a value that is stored as plain text.
-const URL_WITH_CREDENTIALS = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@:]+:[^\s/?#@]+@/i;
+// The user may be empty (`redis://:password@host`).
+const URL_WITH_CREDENTIALS = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@:]*:[^\s/?#@]+@/i;
 
 /**
  * A warning (not a refusal: the value may be a sample or a local test) when an argument or an
@@ -161,7 +166,7 @@ export const ConnectionsFileSchema = z
     file.connections.forEach((entry, index) => {
       if (seen.has(entry.id)) ctx.addIssue({ code: "custom", path: ["connections", index, "id"], message: `'${entry.id}' is used by an earlier connection` });
       seen.add(entry.id);
-      for (const problem of entryProblems(entry)) ctx.addIssue({ code: "custom", path: ["connections", index, problem.field], message: problem.message });
+      for (const problem of entryProblems(entry)) ctx.addIssue({ code: "custom", path: ["connections", index, problem.field], message: `Connection '${entry.id}', field '${problem.field}': ${problem.message}` });
     });
   });
 

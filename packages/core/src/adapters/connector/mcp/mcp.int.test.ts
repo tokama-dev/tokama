@@ -108,6 +108,7 @@ describe("mcp over stdio", () => {
     const started = Date.now();
     const listed = await connect(stdio("silent"), { listTimeoutMs: 800 }).listTools(live());
     expect(listed).toMatchObject({ ok: false, error: { reason: "timed_out" } });
+    expect(!listed.ok && listed.error.message).toContain("(800 ms)");
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
@@ -216,6 +217,20 @@ describe("mcp over http", () => {
     const message = !listed.ok ? listed.error.message : "";
     expect(message).toContain("Database orders-db is down");
     expect(message).not.toContain(MARKER);
+  });
+
+  it("hides the bare token of a Bearer header secret that the server echoes without 'Bearer '", SLOW, async () => {
+    const token = "tok_8f3a9c1d2e7b";
+    const { url } = await serve({
+      handle: (request, response) =>
+        request.body.method === "tools/list"
+          ? (response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: request.body.id, error: { code: -32000, message: `upstream refused token ${token}` } })), true)
+          : false,
+    });
+    const listed = await http(url, { Authorization: new Secret(`Bearer ${token}`) }).listTools(live());
+    expect(listed).toMatchObject({ ok: false, error: { reason: "failed" } });
+    expect(JSON.stringify(listed)).not.toContain(token);
+    expect(!listed.ok && listed.error.message).toContain("upstream refused token");
   });
 
   it("explains a redirect instead of calling it not MCP", SLOW, async () => {
