@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { answer, BUILD_CHECKED, engine, FIXED, item, openDecision, plain, repo, SLOW, start, useRunLoopFixture, WRONG, workflow, worktreeDir } from "./testing/run-loop-fixture.js";
+import { answer, BUILD_CHECKED, engine, FIXED, item, openDecision, plain, repo, setRepo, SLOW, start, useRunLoopFixture, WRONG, workflow, worktreeDir } from "./testing/run-loop-fixture.js";
 import { edits, fakeRuntime, says } from "./testing/fake-runtime.js";
 
 // Run loop: a change inside a submodule folder can never be committed, so the step fails and asks.
@@ -61,6 +61,8 @@ describe("run loop: changes inside a submodule folder", () => {
   });
 
   it("a step that may not edit and writes in a submodule fails the discard, naming the folder and the way out", SLOW, async () => {
+    // The step before the reviewer runs the repo's checks, and the default check writes a file after the tree is fixed (a question before the reviewer): this test is about the reviewer, so the repo lists none.
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED)]);
     const reviewer = fakeRuntime([edits({ "sm/f.txt": "edited\n" }, "Fine.\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
