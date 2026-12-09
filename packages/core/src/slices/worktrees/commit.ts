@@ -14,7 +14,7 @@ import type { ItemId } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import type { ItemWorktree } from "./worktree.js";
 
-export type CommitErrorReason = "nothing-to-commit" | "embedded-repo" | "index-bits" | "submodule-changed" | "git";
+export type CommitErrorReason = "nothing-to-commit" | "embedded-repo" | "ignored-attributes" | "index-bits" | "submodule-changed" | "git";
 
 export interface CommitError {
   readonly reason: CommitErrorReason;
@@ -113,6 +113,9 @@ export async function stageItem(
   if (!staged.ok) return gitFailure(staged.error);
   if (staged.value.kind === "embedded") {
     return err({ reason: "embedded-repo", message: `the worktree has a new repo inside it (${staged.value.paths.join(", ")}): remove it or ignore it` });
+  }
+  if (staged.value.kind === "ignored-attributes") {
+    return err({ reason: "ignored-attributes", message: `git would read a .gitattributes file here differently at staging and at Finish (${staged.value.paths.join(", ")}): it is ignored, flagged skip-worktree, a symbolic link, or spelled in another case than .gitattributes. Remove or rename it, or stop ignoring it` });
   }
   const changed = submoduleChange(staged.value.nested, submodules);
   if (changed !== undefined) return err(changed);
