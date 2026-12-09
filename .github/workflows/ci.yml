@@ -43,6 +43,7 @@ jobs:
       skip_nightly: ${{ steps.plan.outputs.skip_nightly }}
       removal_test: ${{ steps.plan.outputs.removal_test }}
       linux_package: ${{ steps.plan.outputs.linux_package }}
+      git_older: ${{ steps.plan.outputs.git_older }}
     steps:
       - id: plan
         env:
@@ -60,8 +61,10 @@ jobs:
           # icons, the engine, the packaging scripts, the pinned Node, the updater code and the
           # workflows. Never on a push to main: the pull request ran it.
           linux_package=false
+          git_older=false
           if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
             linux_package=true
+            git_older=true
           fi
           if [ "$EVENT" = pull_request ]; then
             # Docs-only means every changed path (and every renamed-from path) is documentation:
@@ -81,6 +84,11 @@ jobs:
             if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq '^(\.github/workflows/|\.github/actions/|pnpm-lock\.yaml$|apps/engine/|apps/desktop/(electron-builder\.yml$|package\.json$|build/|scripts/|packaging/|src/main/update/))'; then
               linux_package=true
             fi
+            # The older-git job (about 20 s) runs when the git wrapper, the workflows or the lockfile
+            # change. An empty list (failed query) runs it.
+            if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq '^(packages/core/src/kernel/git/|\.github/workflows/|pnpm-lock\.yaml$)'; then
+              git_older=true
+            fi
           elif [ "$EVENT" = schedule ]; then
             last=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty') || last=
             if [ -n "$last" ] && [ "$last" = "$SHA" ]; then
@@ -91,7 +99,8 @@ jobs:
           echo "skip_nightly=$skip_nightly" >> "$GITHUB_OUTPUT"
           echo "removal_test=$removal_test" >> "$GITHUB_OUTPUT"
           echo "linux_package=$linux_package" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only skip_nightly=$skip_nightly removal_test=$removal_test linux_package=$linux_package"
+          echo "git_older=$git_older" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only skip_nightly=$skip_nightly removal_test=$removal_test linux_package=$linux_package git_older=$git_older"
 
   # The required check is `ci (ubuntu-latest)`. It must report on every pull request, so on a
   # docs-only change this job still starts and skips its steps; skipping the whole job would
@@ -304,14 +313,16 @@ jobs:
   # The int tests of the git wrapper on git 2.39 (Debian bookworm), which the engine supports down
   # to 2.38. The other jobs run a new git, so they never take the paths for git before 2.40 and
   # 2.41 (no --merge-base, no --attr-source) or check that git before 2.54 has no config hooks.
-  # Not a required check. Nightly and manual runs only.
+  # Not a required check. Nightly and manual runs, and pull requests that the plan job says touch the
+  # git wrapper.
   git-older:
     name: git 2.39 (ubuntu-latest)
     needs: plan
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.plan.outputs.skip_nightly != 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.skip_nightly != 'true' && needs.plan.outputs.git_older == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    container: node:22-bookworm
+    # node:22-bookworm (git 2.39.5), pinned by digest like the actions.
+    container: node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

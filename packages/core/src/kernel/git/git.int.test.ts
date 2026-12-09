@@ -22,7 +22,7 @@ import {
   supportsNoLazyFetch,
   type Git,
 } from "./git.js";
-import { CONFIG_HOOK_GIT_VERSION, gitAtLeast } from "./testing/installed-git.js";
+import { CONFIG_HOOK_GIT_VERSION, MERGE_DRIVER_NONFATAL_GIT_VERSION, gitAtLeast } from "./testing/installed-git.js";
 
 // Hardening cases ported from ai-pipeline tests/test_loop_stub.py (commit hooks do not run,
 // fsmonitor written into .git/config does not run), plus one case per configured tool the issue
@@ -2026,11 +2026,11 @@ describe("API on a real repo", () => {
       "merge-driver",
       () => plainMayFail(repo, "merge-tree", "--write-tree", main, other),
       async () => {
-        if (gitAtLeast(MERGE_BASE_GIT_VERSION)) {
+        if (gitAtLeast(MERGE_DRIVER_NONFATAL_GIT_VERSION)) {
           expect(value(await git.mergeTree(repo, main, other))).toEqual({ clean: false, conflicts: ["a.txt"] });
           return;
         }
-        // Without --merge-base (git 2.40) the blanked driver makes merge-tree exit 128, not report a conflict.
+        // Before git 2.43 merge-ort treats a driver that cannot run (the blanked one) as fatal: merge-tree exits 128 in place of reporting a conflict.
         expect(await git.mergeTree(repo, main, other)).toMatchObject({ ok: false, error: { reason: "failed", exitCode: 128 } });
       },
     );
