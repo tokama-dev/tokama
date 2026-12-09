@@ -62,6 +62,9 @@ const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const TREE_MODE = "040000";
 const SUBMODULE_MODE = "160000";
 
+/** A hash of the blob `id` names (SHA-1 or SHA-256 by the id's length), started with the object header for a content of `size` bytes: update it with the content. */
+export const blobHasher = (id: string, size: number): Hash => createHash(id.length === 64 ? "sha256" : "sha1").update(`blob ${size}\0`);
+
 /** Output that is not what `cat-file --batch` writes for these requests. */
 export class BatchOutputError extends Error {}
 
@@ -372,6 +375,13 @@ export function planMerge(base: string, ours: string, theirs: string, oursEntrie
 export function planWritten(ids: readonly string[], tree: string, nonce = randomBytes(16).toString("hex")): ObjectPlan {
   const state = newPlan();
   for (const id of ids) state.requests.push({ name: id, id, kind: id === tree ? "tree" : "blob", path: id === tree ? "(merged tree)" : "(merged object)" });
+  return planOf(state, nonce);
+}
+
+/** Commits to hash by their ids, each kept whole (a commit's parent lines are all that is read). */
+export function planCommits(ids: readonly string[], nonce = randomBytes(16).toString("hex")): ObjectPlan {
+  const state = newPlan();
+  for (const id of new Set(ids)) state.requests.push({ name: id, id, kind: "commit", path: "(commit)", keep: "all" });
   return planOf(state, nonce);
 }
 

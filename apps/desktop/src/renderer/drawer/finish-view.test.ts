@@ -204,6 +204,14 @@ describe("finishView: how the item ended", () => {
     expect([view.mark.symbol, view.mark.word, view.title, flat(view.detail), view.removable]).toEqual(["✓", "merged", "Merged into main · abc1234 · 14:58", "Worktree and branch removed", false]);
   });
 
+  it("a merge with a warning carries it apart from the detail, so a kept worktree's note and Remove worktree leave it", () => {
+    const warning = "Merged, but your checkout has other content than the merge in notes.txt.";
+    const view = ended(finishView(withFinish({ merged: { baseBranch: "main", commit: "a".repeat(40) }, worktreeRemoved: true, warning }), setup));
+    expect([flat(view.detail), view.warning]).toEqual(["Worktree and branch removed", warning]);
+    const kept = ended(finishView(withFinish({ merged: { baseBranch: "main", commit: "a".repeat(40) }, detail: "The worktree was kept: it has files that are not in the commit.", warning }), setup));
+    expect([flat(kept.detail), kept.warning]).toEqual(["The worktree was kept: it has files that are not in the commit.", warning]);
+  });
+
   it("a merge that kept the worktree says why and offers Remove worktree", () => {
     const view = ended(finishView(withFinish({ merged: { baseBranch: "main", commit: "a".repeat(40) }, detail: "The worktree was kept: it has files that are not in the commit." }), setup));
     expect([flat(view.detail), view.removable]).toEqual(["The worktree was kept: it has files that are not in the commit.", true]);

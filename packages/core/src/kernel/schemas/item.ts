@@ -762,6 +762,8 @@ export const ItemRecordSchema = z.strictObject({
       at: EpochMsSchema.optional(),
       /** A note on the last result, e.g. why the worktree was kept after a merge. */
       detail: z.string().min(1).max(500).optional(),
+      /** After a merge: the checkout holds other content than the merge wrote, or a file could not be read to check it. Stays when a later action starts. */
+      warning: z.string().min(1).max(500).optional(),
       /** Where Open PR pushes, e.g. `github.com/acme/orders-api`; absent when it can't push anywhere. */
       pushTarget: z.string().min(1).max(300).optional(),
     })

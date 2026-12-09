@@ -58,6 +58,8 @@ export type FinishView =
       readonly checkout?: string;
       /** The last failure, e.g. a Remove worktree that did not finish. */
       readonly failure?: string;
+      /** After a merge: the checkout holds other content than the merge wrote. Shown with the warn mark; Remove worktree does not clear it. */
+      readonly warning?: string;
       /** After Discard: the read copies that are still there, and why. */
       readonly left?: string;
       /** While a copy is still there: Discard… again for it (the repo may be set up now, or the copy writable). */
@@ -249,6 +251,7 @@ export function finishView(
         detail: [finish.worktreeRemoved ? "Worktree and branch removed" : (finish.detail ?? "The worktree is kept.")],
         removable,
         checkout: finish.worktreeRemoved ? "opens your checkout; the worktree is gone" : "opens your checkout",
+        ...(finish.warning !== undefined && { warning: finish.warning }),
         ...failed,
       };
     }

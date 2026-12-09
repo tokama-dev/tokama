@@ -8,6 +8,11 @@
 //   from objects that were hashed to their ids and once from the repo's own folder, and the merge
 //   commit is made only when both give the same clean tree (see `Git.mergeTreeChecked`). Git
 //   does not check an object against its id, so a forged object could otherwise drop a change.
+//   After the checkout moves, the files the move wrote are hashed and compared with the merge's blobs
+//   (see `differingFiles`); a difference is the result's `warning`, since the merge is done.
+//   A commit that `isAncestor` finds in the base branch is cleaned up only when the commits between it
+//   and the base tip were hashed and lead from one to the other (`Git.ancestryProven`), because the walk
+//   reads parent lines that nothing hashed.
 // - `pushItem` pushes the commit to the item branch on origin, only while origin points where it
 //   did when the worktree was made.
 // Each can run again after a crash: a commit already in the base branch is merged, a branch
@@ -20,6 +25,7 @@ import type { FinishRefusal, ItemId } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { overSsh, recordableRemote } from "./remote.js";
 import { resetWorktreeIndex, stageItem, type SetupFile } from "./commit.js";
+import { differingFiles, type CheckoutCheck } from "./checkout-check.js";
 import { removeWorktree, worktreePath, type ItemWorktree, type WorktreeRepo } from "./worktree.js";
 
 /** Why a merge did not happen; `reason` when it is a case the engineer fixes in the checkout. */
@@ -37,12 +43,17 @@ export interface MergeResult {
   readonly worktreeRemoved: boolean;
   /** Why the worktree or branch was kept. */
   readonly detail?: string;
+  /** The merge is done, but a file the checkout took over holds other content than the merge's blob, or could not be read to check it. */
+  readonly warning?: string;
 }
 
 /** The text of a merge refused because what the merge reads is not what the object ids say. */
 const TAMPERED = "The objects behind the merge do not match their ids, so the merge may not be the one the two branches make. Run git fsck in the repo to list them; Tokama does not repair them.";
 const SUBJECT_MAX = 100;
 const LISTED = 5;
+/** The longest a recorded `detail` may be (the item's schema limit). */
+const DETAIL_MAX = 500;
+const PATH_MAX = 60;
 
 const short = (id: string) => id.slice(0, 7);
 const list = (paths: readonly string[]) => `${paths.slice(0, LISTED).join(", ")}${paths.length > LISTED ? ` and ${paths.length - LISTED} more` : ""}`;
@@ -70,7 +81,13 @@ export async function mergeItem(
   if (!baseTip.ok) return fail(`The base branch ${base} is not in the repo: ${baseTip.error.message}`);
   const merged = await git.isAncestor(repo.path, item.commit, baseTip.value);
   if (!merged.ok) return fail(`Cannot read the item's commit ${short(item.commit)}: ${merged.error.message}`);
-  if (merged.value) return cleanUp(git, repo, worktree, item.commit, baseTip.value, setupFiles);
+  if (merged.value) {
+    // `isAncestor` walks parent lines that nothing hashed: a forged ancestor could name the item's commit. Nothing is removed
+    // unless the commits between the item's commit and the base tip hash to their ids and lead from one to the other.
+    const refusal = await ancestryRefusal(git, repo.path, baseTip.value, item.commit);
+    if (refusal !== undefined) return fail(cutText(refusal, DETAIL_MAX, { words: true }));
+    return cleanUp(git, repo, worktree, item.commit, baseTip.value, setupFiles);
+  }
 
   const tip = await git.revParse(repo.path, `refs/heads/${worktree.branch}`);
   if (!tip.ok) return fail(`The branch ${worktree.branch} is gone and its commit is not in ${base}.`);
@@ -142,7 +159,35 @@ export async function mergeItem(
   if (!after.ok || after.value !== target) {
     return fail(`git moved your checkout, but ${base} is not at the merge (${short(target)}): the checkout changed branch meanwhile. Check your branches; Tokama recorded no merge.`);
   }
-  return cleanUp(git, repo, worktree, item.commit, target, setupFiles);
+  // git wrote the checkout from the object folder, which it does not check against ids: the files the move wrote are hashed here.
+  const differing = await differingFiles(git, repo.path, baseTip.value, target);
+  const cleaned = await cleanUp(git, repo, worktree, item.commit, target, setupFiles);
+  if (!cleaned.ok) return cleaned;
+  const warning = differing.ok ? checkoutWarning(differing.value) : cutText(`Tokama could not check the files it wrote in your checkout: ${differing.error}`, DETAIL_MAX);
+  return warning === undefined ? cleaned : ok({ ...cleaned.value, warning });
+}
+
+/**
+ * Undefined when the item's commit is in the history of the base tip through parent lines that were hashed to their ids
+ * (`isAncestor` reads others too, and a forged ancestor could name the commit). Otherwise why not; nothing is removed then.
+ */
+async function ancestryRefusal(git: Git, repoPath: string, tip: string, commit: string): Promise<string | undefined> {
+  const proof = await git.ancestryProven(repoPath, commit, tip);
+  if (!proof.ok) return `Cannot check that the item's commit ${short(commit)} is in the history of ${short(tip)}: ${proof.error.message}`;
+  if (proof.value.kind === "proved") return undefined;
+  if (proof.value.kind === "forged") return `${TAMPERED} Nothing was removed. Objects: ${list(proof.value.forged.map((object) => `${object.kind} ${short(object.id)}`))}.`;
+  return `Tokama could not confirm that the item's commit ${short(commit)} is in the history of ${short(tip)}: the commits between them do not lead from one to the other. Nothing was merged or removed. Merge it yourself, or discard the item.`;
+}
+
+/** The warning after a merge whose checkout files hold other bytes than the merge's blobs, or could not be read to check. */
+function checkoutWarning(check: CheckoutCheck): string | undefined {
+  const named = (paths: readonly string[]) => list(paths.map((path) => cutText(path, PATH_MAX, { keep: "tail" })));
+  const parts = [
+    check.differing.length === 0 ? undefined : `Merged, but your checkout has other content than the merge in ${named(check.differing)}. Run git fsck in the repo to list the objects that do not match their ids; Tokama does not repair them.`,
+    check.unreadable.length === 0 ? undefined : `${check.differing.length === 0 ? "Merged, but " : ""}Tokama could not read ${named(check.unreadable)} to check it.`,
+  ];
+  const text = parts.filter((part) => part !== undefined).join(" ");
+  return text === "" ? undefined : cutText(text, DETAIL_MAX);
 }
 
 /**

@@ -8,7 +8,7 @@ import { GITDIR_PREFIX, decodeUtf8, gitFileTarget, realGitPath } from "./git-fil
 import { err, ok, type Result } from "../result/index.js";
 import type { ProcessRunner } from "../process/index.js";
 import { DIFF_LIMITS } from "../schemas/diff.js";
-import { commitParents, forgedObjects, planMerge, planObjects, planWritten, readObjects, TREE_MODE, type ForgedObject, type ObjectPlan, type ObjectReading } from "./objects.js";
+import { commitParents, forgedObjects, planCommits, planMerge, planObjects, planWritten, readObjects, TREE_MODE, type ForgedObject, type ObjectPlan, type ObjectReading } from "./objects.js";
 
 // A repo's config, hooks and attributes may be written by an agent or come from a cloned repo.
 // None of them may make Tokama's own git calls run code. Every call gets these settings:
@@ -301,6 +301,8 @@ export interface Git {
    * each once.
    */
   indexBits(repo: string): Promise<GitResult<string[]>>;
+  /** `indexBits` for the skip-worktree flag alone: the paths a sparse checkout leaves out. An assume-unchanged path is not listed. */
+  skipWorktreePaths(repo: string): Promise<GitResult<string[]>>;
   /** `diff --cached --numstat -z --no-renames`. */
   diffCachedNumstat(repo: string): Promise<GitResult<NumstatEntry[]>>;
   /** `diff-tree -r -z --raw --no-abbrev --no-renames <from> <to>`: every path that differs, with blob ids. */
@@ -443,6 +445,24 @@ export interface Git {
    * remote); no other git call gets it.
    */
   push(repo: string, target: string, commit: string, branch: string, options?: { readonly sshAuthSock?: string }): Promise<GitResult<void>>;
+  /**
+   * `check-attr -z filter` and `config --get-regexp ^filter\.`: the listed paths whose `filter` attribute names a driver that
+   * the user's global or system config defines. Such a driver runs (the repo's own are switched off), so git writes the
+   * path through a program. Reads attribute files and config only; no filter runs.
+   */
+  filteredPaths(repo: string, paths: readonly string[]): Promise<GitResult<string[]>>;
+  /**
+   * `hash-object --stdin-paths`: the blob id of each file as git would store it, after the conversions its attributes and
+   * config ask for (line ends, `ident`, `working-tree-encoding`); nothing is written. A path that cannot be sent on a
+   * line (it holds a line break or starts with a quote) has no entry. Paths relative to `repo`.
+   */
+  hashFiles(repo: string, paths: readonly string[]): Promise<GitResult<Map<string, string>>>;
+  /**
+   * Whether `descendant` is a commit that reaches `ancestor` through parent lines that were hashed. `rev-list --ancestry-path
+   * <ancestor>..<descendant>` names the commits between them, each is hashed to its id with one `cat-file --batch`, and the
+   * hashed parent lines are followed from `descendant` to `ancestor`. Two git processes; none when they are the same commit.
+   */
+  ancestryProven(repo: string, ancestor: string, descendant: string): Promise<GitResult<AncestryChecked>>;
   /** `diff --name-only -z --no-renames <from> <to>`: every path that differs between two commits. */
   diffNames(repo: string, from: string, to: string): Promise<GitResult<string[]>>;
   /** `rev-list --count <from>..<to>`: how many commits `to` has that `from` does not. */
@@ -523,6 +543,12 @@ export type MergeChecked =
   | { readonly kind: "differs" }
   | { readonly kind: "merged"; readonly tree: string }
   | { readonly kind: "conflict"; readonly conflicts: readonly string[] };
+
+/**
+ * What `Git.ancestryProven` found: `proved`; `broken` (the hashed parent lines do not lead from the descendant to the ancestor);
+ * or `forged` (a commit between them does not hash to its id, or is gone).
+ */
+export type AncestryChecked = { readonly kind: "proved" } | { readonly kind: "broken" } | { readonly kind: "forged"; readonly forged: readonly ForgedObject[] };
 
 export interface GitDirs {
   readonly gitDir: string;
@@ -1007,6 +1033,9 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       // The folder is named on the command line, so a `core.worktree` or sparse-checkout setting in the worktree's own config cannot change what is staged.
       return map(git(repo, ["--work-tree", repo, "-c", "core.sparseCheckout=false", "add", "-A", ...leaveGitlinks(links.value)]), none);
     },
+    skipWorktreePaths: (repo) =>
+      // Sparse checkout off, as in `indexBits`; `S` is skip-worktree, `s` skip-worktree on top of assume-unchanged.
+      map(git(repo, ["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"]), (out) => [...new Set(out.split("\0").flatMap((entry) => (/^[Ss] /.test(entry) ? [entry.slice(2)] : [])))]),
     indexBits: (repo) =>
       // Sparse checkout off, as in `addAll`: with it on, git drops the skip-worktree flag of a path that has a file, in memory, and so would not list the very paths `add` then leaves alone.
       map(git(repo, ["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"]), (out) => {
@@ -1298,6 +1327,58 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
         if (!(out.error.reason === "failed" && out.error.exitCode === 1)) return out;
       }
       return ok([]);
+    },
+    async filteredPaths(repo, paths) {
+      if (paths.length === 0) return ok([]);
+      const configured = await git(repo, ["config", "-z", "--show-scope", "--name-only", "--get-regexp", "^filter\\."]);
+      // Exit 1: no filter is configured anywhere.
+      if (!configured.ok && configured.error.reason === "failed" && configured.error.exitCode === 1) return ok([]);
+      if (!configured.ok) return configured;
+      const drivers = new Set<string>();
+      const fields = configured.value.split("\0");
+      for (let at = 0; at + 1 < fields.length; at += 2) {
+        const name = fields[at + 1]!;
+        if ((fields[at] === "global" || fields[at] === "system") && name.lastIndexOf(".") > "filter.".length - 1) drivers.add(name.slice("filter.".length, name.lastIndexOf(".")));
+      }
+      if (drivers.size === 0) return ok([]);
+      return map(git(repo, ["check-attr", "-z", "filter", "--", ...paths]), (out) => {
+        const attrs = out.split("\0");
+        const found = new Set<string>();
+        for (let at = 0; at + 2 < attrs.length; at += 3) if (drivers.has(attrs[at + 2]!)) found.add(attrs[at]!);
+        return [...found];
+      });
+    },
+    async hashFiles(repo, paths) {
+      const sendable = paths.filter((path) => !path.includes("\n") && !path.startsWith('"'));
+      if (sendable.length === 0) return ok(new Map());
+      const out = await git(repo, ["hash-object", "--stdin-paths"], {}, `${sendable.join("\n")}\n`);
+      if (!out.ok) return out;
+      const ids = out.value.split("\n").filter((line) => line !== "");
+      if (ids.length !== sendable.length) return err({ reason: "failed", args: ["hash-object", "--stdin-paths"], exitCode: 0, message: "hash-object answered for another number of files" });
+      return ok(new Map(sendable.map((path, at) => [path, ids[at]!])));
+    },
+    async ancestryProven(repo, ancestor, descendant) {
+      if (ancestor === descendant) return ok({ kind: "proved" });
+      const args = ["rev-list", "--ancestry-path", `${ancestor}..${descendant}`, "--"];
+      const refused = refuseOption(args, ancestor, descendant);
+      if (refused !== undefined) return refused;
+      const listed = await git(repo, args);
+      if (!listed.ok) return listed;
+      const between = listed.value.split("\n").filter((line) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(line));
+      const readings = await hashObjects(repo, planCommits(between));
+      if (!readings.ok) return readings;
+      const forged = forgedObjects(readings.value);
+      if (forged.length > 0) return ok({ kind: "forged", forged });
+      const parentsOf = new Map(readings.value.map((reading) => [reading.id, commitParents(reading)] as const));
+      const seen = new Set<string>();
+      const queue = [descendant];
+      for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+        if (id === ancestor) return ok({ kind: "proved" });
+        if (seen.has(id)) continue;
+        seen.add(id);
+        queue.push(...(parentsOf.get(id) ?? []));
+      }
+      return ok({ kind: "broken" });
     },
     async diffNames(repo, from, to) {
       const args = ["diff", "--name-only", "-z", "--no-renames", ...DIFF_SAFE, WITH_SUBMODULES, from, to, "--"];

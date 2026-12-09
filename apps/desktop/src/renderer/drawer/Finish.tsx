@@ -246,6 +246,15 @@ export function Finish({ item, setup, busy, refusal, onFinish, onCheckAgain, che
               {view.failure}
             </p>
           )}
+          {view.warning !== undefined && (
+            <p className="finish-notice-body" role="status">
+              <span className="mark" data-tone="warn" aria-hidden="true">
+                !
+              </span>{" "}
+              <span className="visually-hidden">Warning: </span>
+              {view.warning}
+            </p>
+          )}
           {refused}
           {view.left !== undefined && (
             <p className="finish-notice-body" role="status">

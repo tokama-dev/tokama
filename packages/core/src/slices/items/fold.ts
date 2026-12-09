@@ -410,6 +410,7 @@ function applyTo(next: StoredItem, event: ItemEvent): FoldError | undefined {
         finish.merged = { baseBranch: event.baseBranch, commit: event.commit, at: event.at };
         finish.worktreeRemoved = event.worktreeRemoved;
         if (event.detail !== undefined) finish.detail = event.detail;
+        if (event.warning !== undefined) finish.warning = event.warning;
       } else if (event.type === "pr_opened") {
         finish.pullRequest = { url: event.url, state: "open", at: event.at };
       } else if (event.type === "discarded") {
