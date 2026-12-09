@@ -103,7 +103,7 @@ export async function stageItem(
   baseCommit: string,
   flaggedAtStart: ReadonlySet<string> = new Set(),
   setupFiles: ReadonlyMap<string, SetupFile> = new Map(),
-  submodules?: ReadonlyMap<string, string>,
+  submodules?: SubmoduleRecord,
 ): Promise<Result<string, CommitError>> {
   // `add -A` would record a new repo inside the worktree (git lists it as an untracked folder) as a
   // bare commit pointer, and every later `status` or `add` would enter it and run its own filter
@@ -120,21 +120,40 @@ export async function stageItem(
 }
 
 /**
- * The first submodule folder whose state differs from `atStart` (path → state, recorded when the
- * item started). Undefined when none does, or when there is no record: then nothing can be compared.
- * Ignored files in a folder are not covered (see `Git.submoduleStates`).
+ * The state of each submodule folder as the item recorded it. `atStart` is path → state, and
+ * undefined when the item has no readable record. `under` is the worktree's folder, relative to the
+ * repo: the messages name each submodule folder in full, so the engineer can find it.
  */
-function submoduleChange(nested: readonly SubmoduleState[], atStart: ReadonlyMap<string, string> | undefined): CommitError | undefined {
-  if (atStart === undefined) return undefined;
+export interface SubmoduleRecord {
+  readonly atStart: ReadonlyMap<string, string> | undefined;
+  readonly under: string;
+}
+
+/** Texts of the submodule failures, also how the run loop finds one in an attempt's detail. */
+export const SUBMODULE_FAILURE_MARKS = ["files changed inside submodule", "was filled in after Start", "record of its submodule folders"] as const;
+
+/**
+ * The first submodule folder that cannot be committed as it is: its state differs from the record,
+ * or the record has no entry for it, or there is no record. Fails closed. Undefined when the
+ * record is not asked for. Files that an ignore rule matches, tracked or not, are not covered (see
+ * `Git.submoduleStates`).
+ */
+function submoduleChange(nested: readonly SubmoduleState[], record: SubmoduleRecord | undefined): CommitError | undefined {
+  if (record === undefined || nested.length === 0) return undefined;
+  const fail = (message: string): CommitError => ({ reason: "submodule-changed", message });
+  if (record.atStart === undefined) {
+    return fail("the item has no readable record of its submodule folders, and a retry cannot make one: stop this item and start it again");
+  }
   for (const { path, state } of nested) {
-    const before = atStart.get(path);
-    if (before === undefined || before === state) continue;
-    const name = cutText(path, 200);
-    const message =
+    const folder = cutText(`${record.under}/${path}`, 300);
+    const before = record.atStart.get(path);
+    if (before === undefined) return fail(`submodule ${folder} is not in the record of its submodule folders: stop this item and start it again`);
+    if (before === state) continue;
+    return fail(
       before === "empty"
-        ? `submodule ${name} was filled in after Start: put the command that fills it in the repo's setup command and start the item again`
-        : `files changed inside submodule ${name}: Tokama does not commit inside a submodule. Undo them, or make the change in that repo.`;
-    return { reason: "submodule-changed", message };
+        ? `submodule ${folder} was filled in after Start: put the command that fills it in the repo's setup command and start the item again, or Stop`
+        : `files changed inside submodule ${folder}: Tokama does not commit inside a submodule. Undo the changes in ${folder}, or Stop`,
+    );
   }
   return undefined;
 }

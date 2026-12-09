@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
-import { stageItem } from "./commit.js";
+import { stageItem, type SubmoduleRecord } from "./commit.js";
 
 // Real git, an empty HOME and no system config: a repo with a filled submodule, and what `stageItem`
 // and `submoduleStates` say about the files in its folder.
@@ -175,7 +175,7 @@ describe("submoduleStates", () => {
 
 describe("stageItem with the submodule folders of Start", () => {
   const base = async () => (await plain(repo, "rev-parse", "HEAD")).trim();
-  const atStart = async (): Promise<Map<string, string>> => new Map([["sm", await state()]]);
+  const atStart = async (): Promise<SubmoduleRecord> => ({ atStart: new Map([["sm", await state()]]), under: ".tokama/wt/x" });
 
   it("fails on an edit inside the submodule, naming it, and passes again once the edit is undone", SLOW, async () => {
     const start = await atStart();
@@ -183,7 +183,7 @@ describe("stageItem with the submodule folders of Start", () => {
     expect(await stageItem(git, repo, commit, new Set(), new Map(), start)).toMatchObject({ ok: true });
     writeFileSync(inSub("f.txt"), "edited\n");
     const failed = await stageItem(git, repo, commit, new Set(), new Map(), start);
-    expect(failed).toMatchObject({ ok: false, error: { reason: "submodule-changed", message: expect.stringContaining("files changed inside submodule sm") } });
+    expect(failed).toMatchObject({ ok: false, error: { reason: "submodule-changed", message: expect.stringContaining("files changed inside submodule .tokama/wt/x/sm") } });
     writeFileSync(inSub("f.txt"), "one\n");
     expect(await stageItem(git, repo, commit, new Set(), new Map(), start)).toMatchObject({ ok: true });
   });
@@ -203,7 +203,7 @@ describe("stageItem with the submodule folders of Start", () => {
     rmSync(inSub(), { recursive: true });
     mkdirSync(inSub());
     const start = await atStart();
-    expect(start.get("sm")).toBe("empty");
+    expect(start.atStart?.get("sm")).toBe("empty");
     const commit = await base();
     expect(await stageItem(git, repo, commit, new Set(), new Map(), start)).toMatchObject({ ok: true });
     writeFileSync(inSub("agent.txt"), "x\n");
@@ -213,7 +213,7 @@ describe("stageItem with the submodule folders of Start", () => {
     });
   });
 
-  it("does not check without a record, and still stages the outer change", SLOW, async () => {
+  it("asks for no check when no record is given, and still stages the outer change", SLOW, async () => {
     const commit = await base();
     writeFileSync(inSub("f.txt"), "edited\n");
     writeFileSync(join(repo, "a.txt"), "changed\n");
@@ -221,5 +221,104 @@ describe("stageItem with the submodule folders of Start", () => {
     expect(staged.ok).toBe(true);
     if (!staged.ok) return;
     expect((await plain(repo, "show", `${staged.value}:a.txt`)).trim()).toBe("changed");
+  });
+
+  it("fails closed: an item with no readable record, or a record with no entry for the submodule, fails with submodule-changed", SLOW, async () => {
+    const commit = await base();
+    expect(await stageItem(git, repo, commit, new Set(), new Map(), { atStart: undefined, under: ".tokama/wt/x" })).toMatchObject({
+      ok: false,
+      error: { reason: "submodule-changed", message: expect.stringContaining("no readable record of its submodule folders") },
+    });
+    expect(await stageItem(git, repo, commit, new Set(), new Map(), { atStart: new Map(), under: ".tokama/wt/x" })).toMatchObject({
+      ok: false,
+      error: { reason: "submodule-changed", message: expect.stringContaining("submodule .tokama/wt/x/sm is not in the record") },
+    });
+  });
+
+  it("names the folder in full and the way out", SLOW, async () => {
+    const start = await atStart();
+    writeFileSync(inSub("f.txt"), "edited\n");
+    const failed = await stageItem(git, repo, await base(), new Set(), new Map(), start);
+    expect(failed).toMatchObject({
+      ok: false,
+      error: { message: "files changed inside submodule .tokama/wt/x/sm: Tokama does not commit inside a submodule. Undo the changes in .tokama/wt/x/sm, or Stop" },
+    });
+  });
+
+  it("an item whose repo has no submodule needs no record", SLOW, async () => {
+    const plainRepo = join(root, "plain");
+    await init(plainRepo);
+    writeFileSync(join(plainRepo, "a.txt"), "a\n");
+    await plain(plainRepo, "add", "-A");
+    await plain(plainRepo, "commit", "-q", "-m", "seed");
+    const commit = (await plain(plainRepo, "rev-parse", "HEAD")).trim();
+    expect(await stageItem(git, plainRepo, commit, new Set(), new Map(), { atStart: undefined, under: "x" })).toMatchObject({ ok: true });
+  });
+});
+
+describe("submoduleStates guards", () => {
+  it("reads nothing when a parent folder of the submodule path is a link out of the worktree", SLOW, async () => {
+    const outside = join(root, "outside");
+    mkdirSync(join(outside, "sm"), { recursive: true });
+    writeFileSync(join(outside, "sm", "secret.txt"), "s\n");
+    symlinkSync(outside, join(repo, "ext"));
+    const states = await git.submoduleStates(repo, ["ext/sm"]);
+    expect(states).toEqual({ ok: true, value: [{ path: "ext/sm", state: "other" }] });
+    expect(spawned).toEqual([]);
+  });
+
+  it("does not read a nested folder that became a link after git listed it", SLOW, async () => {
+    await init(inSub("vendor", "lib"));
+    writeFileSync(inSub("vendor", "lib", "l.txt"), "l\n");
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    // The same files as the nested repo holds: a read through the link would give the same digest.
+    writeFileSync(join(outside, "l.txt"), "l\n");
+    const normal = await state();
+    let swapped = false;
+    const inner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: join(root, "home") } });
+    const racing = createGit({
+      runner: {
+        run: async (request) => {
+          const result = await inner.run(request);
+          // After the digest of the submodule folder itself, which listed the nested repo.
+          if (!swapped && "argv" in request.command && request.command.argv.includes("write-tree")) {
+            swapped = true;
+            rmSync(inSub("vendor", "lib"), { recursive: true });
+            symlinkSync(outside, inSub("vendor", "lib"));
+          }
+          return result;
+        },
+      },
+    });
+    const states = await racing.submoduleStates(repo, ["sm"]);
+    expect(swapped).toBe(true);
+    expect(states.ok && states.value[0]?.state).not.toBe(normal);
+  });
+
+  it("digests the first 50 nested repos and counts the rest by name", SLOW, async () => {
+    const names = Array.from({ length: 52 }, (_, i) => `m${String(i).padStart(2, "0")}`);
+    await Promise.all(names.map((name) => init(inSub(name))));
+    for (const name of names) writeFileSync(inSub(name, "x.txt"), "x\n");
+    const start = await state();
+    writeFileSync(inSub("m49", "x.txt"), "changed\n");
+    const edited = await state();
+    expect(edited).not.toBe(start);
+    writeFileSync(inSub("m49", "x.txt"), "x\n");
+    // The 51st and 52nd are named in the digest and not read.
+    writeFileSync(inSub("m51", "x.txt"), "changed\n");
+    expect(await state()).toBe(start);
+  });
+
+  it("runs no repo filter on a submodule file, and the state still changes", SLOW, async () => {
+    const marker = join(root, "filter-ran");
+    const script = join(root, "clean.sh");
+    writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\ncat\n`, { mode: 0o755 });
+    await plain(repo, "config", "filter.evil.clean", script);
+    writeFileSync(join(repo, ".git", "info", "attributes"), "f.txt filter=evil\n");
+    const start = await state();
+    writeFileSync(inSub("f.txt"), "edited\n");
+    expect(await state()).not.toBe(start);
+    expect(existsSync(marker)).toBe(false);
   });
 });

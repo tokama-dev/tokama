@@ -116,6 +116,7 @@ import {
   removeReadCopy,
   buildDiff,
   stageItem,
+  SUBMODULE_FAILURE_MARKS,
   treeDiff,
   worktreePath,
   worktreeSnapshot,
@@ -1287,9 +1288,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** The files setup wrote at Start, by path; none when the item has no record of them. */
   const setupFilesOf = (itemId: ItemId): Promise<Map<string, SetupFile>> => readSetupFiles(itemPath(itemId, SETUP_FILES_FILE), (text) => deps.log?.(`item ${itemId}: ${text}`));
 
-  /** The items whose missing submodule record was logged: once each. */
-  const noFolderRecord = new Set<ItemId>();
-
   /**
    * `stageItem` with the paths that were flagged at Start and the files setup wrote; the item's own
    * record of them, never the worktree's.
@@ -1302,12 +1300,23 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!Array.isArray(flagged) || !flagged.every((path) => typeof path === "string")) {
       return err({ reason: "index-bits", message: "the item has no readable record of the index flags it started with, and a retry cannot make one: stop this item and start it again" });
     }
-    const submodules = await readSubmoduleFolders(itemPath(itemId, SUBMODULE_FOLDERS_FILE));
-    if (submodules === undefined && !noFolderRecord.has(itemId)) {
-      noFolderRecord.add(itemId);
-      deps.log?.(`item ${itemId}: the record of its submodule folders cannot be read, so changes inside them are not checked`);
-    }
-    return stageItem(git, worktree.path, worktree.baseCommit, new Set(flagged as string[]), options.setupFiles === false ? undefined : await setupFilesOf(itemId), submodules);
+    // No readable record fails staging when the repo has a submodule, as a missing index record does.
+    const atStart = await readSubmoduleFolders(itemPath(itemId, SUBMODULE_FOLDERS_FILE));
+    return stageItem(git, worktree.path, worktree.baseCommit, new Set(flagged as string[]), options.setupFiles === false ? undefined : await setupFilesOf(itemId), { atStart, under: worktree.folder });
+  };
+
+  /**
+   * Takes the state of each submodule folder again, after commands that Tokama ran itself (the
+   * checks): what they wrote there is no agent's change. The stage before the checks has already
+   * compared the folders with the record, so an agent's change never gets into the new one.
+   */
+  const retakeSubmodules = async (itemId: ItemId, worktree: Worktree): Promise<Result<void, string>> => {
+    const known = await readSubmoduleFolders(itemPath(itemId, SUBMODULE_FOLDERS_FILE));
+    if (known === undefined || known.size === 0) return ok(undefined);
+    const states = await git.submoduleStates(worktree.path, [...known.keys()]);
+    if (!states.ok) return err(states.error.message);
+    writeItemFile(itemId, SUBMODULE_FOLDERS_FILE, submoduleFoldersText(states.value));
+    return ok(undefined);
   };
 
   /**
@@ -1724,8 +1733,28 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     return size.ok ? { text, cutFromBytes: size.value.totalBytes } : { text };
   };
 
+  /** The latest attempt that ended because its tree could not be staged for a submodule folder. */
+  const latestStageFailure = (item: StoredItem): { stepId: StepId; endedAt: number; detail: string } | undefined => {
+    let latest: { stepId: StepId; endedAt: number; detail: string } | undefined;
+    for (const step of item.steps) {
+      for (const attempt of step.attempts) {
+        const detail = attempt.detail;
+        if (attempt.result !== "run_failed" || attempt.endedAt === undefined || detail === undefined) continue;
+        if (!SUBMODULE_FAILURE_MARKS.some((mark) => detail.includes(mark))) continue;
+        if (latest === undefined || attempt.endedAt >= latest.endedAt) latest = { stepId: step.id, endedAt: attempt.endedAt, detail: detail.replace(/^Cannot (?:stage|discard)[^:]*: /, "") };
+      }
+    }
+    return latest;
+  };
+
   const feedbackFor = async (ctx: Context): Promise<{ lastCheckOutput?: string; previousReply?: { text: string; cutFromBytes?: number }; feedback?: { fromStepId: StepId; text: string } } | undefined> => {
     const latest = latestJudged(ctx.item);
+    // A step that could not be staged for a change in a submodule folder tells its next attempt why, as a failed check does: the engineer's Retry does not say it.
+    const stagedFailure = latestStageFailure(ctx.item);
+    if (stagedFailure !== undefined && (latest === undefined || stagedFailure.endedAt >= latest.attempt.endedAt!)) {
+      const text = `Cannot stage the changes: ${stagedFailure.detail}`;
+      return stepDef(ctx.workflow, stagedFailure.stepId).doneWhen === "reviewer approves" ? { feedback: { fromStepId: stagedFailure.stepId, text } } : { lastCheckOutput: text };
+    }
     if (latest === undefined) return undefined;
     if (latest.attempt.result === "passed") {
       const note = changesAsked(ctx.item, latest.step.id, latest.attempt);
@@ -2616,6 +2645,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const passed = result.outcome === "passed";
       record(passed);
       if (!passed) failures.push(result);
+    }
+    if (commands.length > 0) {
+      const retaken = await retakeSubmodules(item.id, worktree);
+      if (!retaken.ok) return stop(fail(`Cannot read the submodule folders after the checks: ${retaken.error}`, commands));
     }
     // A check that moved the `.git` pointer or the item branch stops the item, pass or fail.
     const gate = await intact(ctx, worktree, { afterChecks: commands });

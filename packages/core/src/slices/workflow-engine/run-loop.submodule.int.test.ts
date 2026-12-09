@@ -2,14 +2,17 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { engine, FIXED, item, openDecision, plain, repo, SLOW, start, useRunLoopFixture, workflow, BUILD_CHECKED, worktreeDir } from "./testing/run-loop-fixture.js";
-import { edits, fakeRuntime } from "./testing/fake-runtime.js";
+import { answer, BUILD_CHECKED, engine, FIXED, item, openDecision, plain, repo, SLOW, start, useRunLoopFixture, WRONG, workflow, worktreeDir } from "./testing/run-loop-fixture.js";
+import { edits, fakeRuntime, says } from "./testing/fake-runtime.js";
 
 // Run loop: a change inside a submodule folder can never be committed, so the step fails and asks.
 useRunLoopFixture();
 
 const FILL = "git -c protocol.file.allow=always submodule update --init -q";
-const NOT_COMMITTED = "files changed inside submodule sm";
+/** The text of the question: the submodule folder in full (the item's worktree folder, then `sm`), and a way out. */
+const CHANGED = /files changed inside submodule \S+\/sm: Tokama does not commit inside a submodule\. Undo the changes in \S+\/sm, or Stop/;
+/** A check that writes a file in the submodule, as a coverage tool does, and then judges app.txt. */
+const WRITING_CHECK = { ...BUILD_CHECKED, checks: { commands: ["sh check-sm.sh"] } };
 
 /** The repo gets a submodule `sm`, committed on main: the item's worktree has the folder empty until a setup command fills it. */
 async function withSubmodule(): Promise<void> {
@@ -22,8 +25,12 @@ async function withSubmodule(): Promise<void> {
   await plain(sub, "add", "-A");
   await plain(sub, "commit", "-q", "-m", "sub seed");
   await plain(repo.path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sm");
+  writeFileSync(join(repo.path, "check-sm.sh"), "echo covered > sm/coverage.out\ngrep -q fixed app.txt || exit 3\n");
+  await plain(repo.path, "add", "check-sm.sh");
   await plain(repo.path, "commit", "-q", "-m", "add sm");
 }
+
+const tokamaCommits = (): Promise<string> => plain(repo.path, "log", "--format=%s", "--all");
 
 describe("run loop: changes inside a submodule folder", () => {
   beforeEach(withSubmodule, SLOW.timeout);
@@ -32,29 +39,65 @@ describe("run loop: changes inside a submodule folder", () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "sm/f.txt": "edited\n" })]));
     const id = await start(loop, workflow([BUILD_CHECKED], { setup: FILL }));
     expect(item(id).state).toBe("needs_you");
-    expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringContaining(`Cannot stage the changes: ${NOT_COMMITTED}`) });
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", stepId: "build", detail: expect.stringMatching(CHANGED) });
+    expect(openDecision(id)?.detail).toContain("Cannot stage the changes: ");
     expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
-    expect(await plain(repo.path, "log", "--format=%s", "--all")).not.toContain("tokama:");
+    expect(await tokamaCommits()).not.toContain("tokama:");
   });
 
   it("an untouched submodule commits", SLOW, async () => {
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([BUILD_CHECKED], { setup: FILL }));
     expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
-    expect(await plain(repo.path, "log", "--format=%s", "--all")).toContain("tokama:");
+    expect(await tokamaCommits()).toContain("tokama:");
     expect(await plain(worktreeDir(id), "ls-files", "-s", "sm")).toContain("160000");
   });
 
   it("a folder that setup did not fill and the agent fills fails with the setup advice", SLOW, async () => {
     const loop = engine(fakeRuntime([edits({ ...FIXED, "sm/agent.txt": "x\n" })]));
     const id = await start(loop, workflow([BUILD_CHECKED]));
-    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringContaining("submodule sm was filled in after Start") });
-    expect(await plain(repo.path, "log", "--format=%s", "--all")).not.toContain("tokama:");
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringMatching(/submodule \S+\/sm was filled in after Start/) });
+    expect(await tokamaCommits()).not.toContain("tokama:");
   });
 
-  it("a step that only reads and writes in a submodule gets the same message", SLOW, async () => {
-    const loop = engine(fakeRuntime([edits({ "sm/f.txt": "edited\n" }, "Plan.\nHEADLINE: plan")]));
-    const id = await start(loop, workflow([{ id: "plan", doneWhen: "you approve", maxAttempts: 3 }, { id: "build" }], { setup: FILL }));
-    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringContaining(NOT_COMMITTED) });
+  it("a step that may not edit and writes in a submodule fails the discard, naming the folder and the way out", SLOW, async () => {
+    const builder = fakeRuntime([edits(FIXED)]);
+    const reviewer = fakeRuntime([edits({ "sm/f.txt": "edited\n" }, "Fine.\nVERDICT: approve")]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    const id = await start(loop, workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }], { setup: FILL }));
+    expect(reviewer.calls).toHaveLength(1);
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringMatching(/^Cannot discard what the step wrote: files changed inside submodule \S+\/sm: .*Undo the changes in \S+\/sm, or Stop/) });
+  });
+
+  it("a check that writes in the submodule does not stop the item: it fails once, then passes", SLOW, async () => {
+    const runtime = fakeRuntime([edits(WRONG), edits(FIXED)]);
+    const id = await start(engine(runtime), workflow([WRITING_CHECK], { setup: FILL }));
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["failed", "passed"]);
+  });
+
+  it("a check that writes in the submodule does not stop a you-approve step after it", SLOW, async () => {
+    const runtime = fakeRuntime([edits(FIXED), says("Looks right.\nHEADLINE: ok")]);
+    const loop = engine(runtime);
+    const id = await start(loop, workflow([WRITING_CHECK, { id: "confirm", doneWhen: "you approve" }], { setup: FILL }));
+    expect(openDecision(id)).toMatchObject({ kind: "plan_approval", stepId: "confirm" });
+    await answer(loop, id, "approve");
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
+  });
+
+  it("an agent edit is still caught after a check wrote in the submodule", SLOW, async () => {
+    const runtime = fakeRuntime([edits(WRONG), edits({ ...FIXED, "sm/f.txt": "edited\n" })]);
+    const id = await start(engine(runtime), workflow([WRITING_CHECK], { setup: FILL }));
+    expect(openDecision(id)).toMatchObject({ kind: "run_failure", detail: expect.stringMatching(CHANGED) });
+  });
+
+  it("the next attempt is told why the step could not be staged", SLOW, async () => {
+    const runtime = fakeRuntime([edits({ ...FIXED, "sm/f.txt": "edited\n" }), edits({ ...FIXED, "sm/f.txt": "one\n" })]);
+    const loop = engine(runtime);
+    const id = await start(loop, workflow([BUILD_CHECKED], { setup: FILL }));
+    await answer(loop, id, "retry_step");
+    expect(runtime.calls).toHaveLength(2);
+    expect(runtime.calls[1]?.request.prompt).toMatch(/Cannot stage the changes: files changed inside submodule \S+\/sm/);
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
   });
 });

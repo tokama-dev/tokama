@@ -321,7 +321,7 @@ export interface Git {
    * file in it that git does not ignore, and of each repo nested deeper (50 at most): the files are
    * hashed from the outer worktree with an empty scratch index and a scratch object folder, so the
    * digest does not depend on the folder's own index flags (assume-unchanged), and nothing from the
-   * folder reaches the real object folder. Ignored files are not in the digest.
+   * folder reaches the real object folder. Files that an ignore rule matches, tracked or not, are not in the digest.
    */
   submoduleStates(repo: string, paths: readonly string[]): Promise<GitResult<SubmoduleState[]>>;
   /** `indexBits` for the skip-worktree flag alone: the paths a sparse checkout leaves out. An assume-unchanged path is not listed. */
