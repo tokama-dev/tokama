@@ -115,7 +115,7 @@ export async function stageItem(
     return err({ reason: "embedded-repo", message: `the worktree has a new repo inside it (${staged.value.paths.join(", ")}): remove it or ignore it` });
   }
   if (staged.value.kind === "ignored-attributes") {
-    return err({ reason: "ignored-attributes", message: `the worktree has a .gitattributes file that the commit would not hold (${staged.value.paths.join(", ")}): remove it, or stop ignoring it` });
+    return err({ reason: "ignored-attributes", message: `git would read a .gitattributes file here differently at staging and at Finish (${staged.value.paths.join(", ")}): it is ignored, flagged skip-worktree, a symbolic link, or spelled in another case than .gitattributes. Remove or rename it, or stop ignoring it` });
   }
   const changed = submoduleChange(staged.value.nested, submodules);
   if (changed !== undefined) return err(changed);

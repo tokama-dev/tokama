@@ -863,8 +863,71 @@ describe("API on a real repo", () => {
       write(join(repo, "x.sh"), "one\r\ntwo\r\n");
       const folded = existsSync(join(repo, ".gitattributes"));
       const staged = value(await git.stageTree(repo, base, []));
-      if (folded) expect(staged).toEqual({ kind: "ignored-attributes", paths: [".gitattributes"] });
+      if (folded) expect(staged).toEqual({ kind: "ignored-attributes", paths: [".GITATTRIBUTES"] });
       else expect(staged.kind).toBe("staged");
+    });
+
+    it("refuses an ignored .gitattributes in a folder that holds only base-tree files", SLOW, async () => {
+      mkdirSync(join(repo, "src"));
+      write(join(repo, "src", "a.txt"), "a\n");
+      await plain(repo, "add", "-A");
+      await plain(repo, "commit", "-q", "-m", "src");
+      const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+      write(join(repo, ".gitignore"), "src/.gitattributes\n");
+      write(join(repo, "src", ".gitattributes"), "* -text\n");
+      expect(value(await git.stageTree(repo, base, []))).toEqual({ kind: "ignored-attributes", paths: ["src/.gitattributes"] });
+    });
+
+    it("keeps a .gitattributes that is flagged skip-worktree and absent in the staged tree", SLOW, async () => {
+      mkdirSync(join(repo, "d"));
+      write(join(repo, "d", ".gitattributes"), "* -text\n");
+      write(join(repo, ".gitattributes"), "*.sh text\n");
+      await plain(repo, "add", "-A");
+      await plain(repo, "commit", "-q", "-m", "attributes");
+      const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+      rmSync(join(repo, ".gitattributes"));
+      rmSync(join(repo, "d", ".gitattributes"));
+      const tree = treeOf(value(await git.stageTree(repo, base, [".gitattributes", "d/.gitattributes"])));
+      expect(tree).toBe((await plain(repo, "rev-parse", `${base}^{tree}`)).trim());
+    });
+
+    describe("a symbolic link named .gitattributes (git ignores it at staging, a checkout reads its text)", () => {
+      it("refuses a new one in a folder with a changed tracked file", SLOW, async () => {
+        mkdirSync(join(repo, "a"));
+        write(join(repo, "a", "x.sh"), "one\n");
+        await plain(repo, "add", "-A");
+        await plain(repo, "commit", "-q", "-m", "x");
+        const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+        symlinkSync("x.sh eol=crlf", join(repo, "a", ".gitattributes"));
+        write(join(repo, "a", "x.sh"), "one\r\ntwo\n");
+        expect(value(await git.stageTree(repo, base, []))).toEqual({ kind: "ignored-attributes", paths: ["a/.gitattributes"] });
+      });
+
+      it("refuses a new one at the root", SLOW, async () => {
+        const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+        symlinkSync("a.txt eol=crlf", join(repo, ".gitattributes"));
+        write(join(repo, "a.txt"), "one\r\ntwo\n");
+        expect(value(await git.stageTree(repo, base, []))).toEqual({ kind: "ignored-attributes", paths: [".gitattributes"] });
+      });
+
+      it("refuses a tracked regular file replaced by one", SLOW, async () => {
+        const base = await baseWithAttributes();
+        rmSync(join(repo, ".gitattributes"));
+        symlinkSync("*.sh text", join(repo, ".gitattributes"));
+        expect(value(await git.stageTree(repo, base, []))).toEqual({ kind: "ignored-attributes", paths: [".gitattributes"] });
+      });
+
+      it("stages an unchanged tracked one, and refuses it when its text changed", SLOW, async () => {
+        symlinkSync("*.sh text", join(repo, ".gitattributes"));
+        await plain(repo, "add", "-A");
+        await plain(repo, "commit", "-q", "-m", "link");
+        const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+        write(join(repo, "b.txt"), "new\n");
+        expect(value(await git.stageTree(repo, base, [])).kind).toBe("staged");
+        rmSync(join(repo, ".gitattributes"));
+        symlinkSync("*.sh -text", join(repo, ".gitattributes"));
+        expect(value(await git.stageTree(repo, base, []))).toEqual({ kind: "ignored-attributes", paths: [".gitattributes"] });
+      });
     });
 
     it("refuses a .gitattributes flagged skip-worktree that is on disk", SLOW, async () => {

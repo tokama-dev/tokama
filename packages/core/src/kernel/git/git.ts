@@ -1,5 +1,5 @@
 import { constants, createReadStream } from "node:fs";
-import { copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import { sha256Hex } from "../hash/index.js";
@@ -965,48 +965,77 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
   interface BaseListing {
     readonly links: string[];
     readonly folders: ReadonlySet<string>;
-    readonly attributes: ReadonlySet<string>;
+    /** Each `.gitattributes` path of the tree with its mode and blob id. */
+    readonly attributes: ReadonlyMap<string, { readonly mode: string; readonly id: string }>;
   }
+
+  const isAttributesPath = (path: string) => path === ".gitattributes" || path.endsWith("/.gitattributes");
 
   async function baseListing(repo: string, env: Readonly<Record<string, string>>): Promise<GitResult<BaseListing>> {
     const staged = await git(repo, ["ls-files", "--stage", "-z"], env);
     if (!staged.ok) return staged;
     const links: string[] = [];
     const paths: string[] = [];
+    const attributes = new Map<string, { mode: string; id: string }>();
     for (const entry of staged.value.split("\0")) {
-      const found = /^(\d+) [0-9a-f]+ 0\t(.+)$/s.exec(entry);
+      const found = /^(\d+) ([0-9a-f]+) 0\t(.+)$/s.exec(entry);
       if (found === null) continue;
-      if (found[1] === "160000") links.push(found[2]!);
-      else paths.push(found[2]!);
+      const [, mode, id, path] = found as unknown as [string, string, string, string];
+      if (mode === "160000") links.push(path);
+      else {
+        paths.push(path);
+        if (isAttributesPath(path)) attributes.set(path, { mode, id });
+      }
     }
-    return ok({ links, folders: foldersOf(paths), attributes: new Set(paths.filter((path) => path === ".gitattributes" || path.endsWith("/.gitattributes"))) });
+    return ok({ links, folders: foldersOf(paths), attributes });
+  }
+
+  /** The name a folder holds for `.gitattributes` on disk, which differs in case on a disk that ignores it. */
+  async function spelledOnDisk(repo: string, name: string): Promise<string> {
+    const slash = name.lastIndexOf("/");
+    const folder = slash === -1 ? "" : name.slice(0, slash);
+    try {
+      const found = (await readdir(join(repo, ...(folder === "" ? [] : folder.split("/"))))).find((entry) => entry.toLowerCase() === ".gitattributes");
+      return found === undefined ? name : folder === "" ? found : `${folder}/${found}`;
+    } catch {
+      return name;
+    }
   }
 
   /**
-   * The `.gitattributes` files that git reads from the worktree when it stages, but that the staged tree will not hold: one that is
-   * ignored, or flagged skip-worktree. Only the folders that hold a staged path matter (the base tree's and the untracked files'), and
-   * each is asked with `lstat` on the name git opens, so a case variant on a case-insensitive disk is found too. The staged tree holds
-   * a file of the base tree and an untracked one; a tracked file the worktree lacks was taken out of the scratch index before `add -A`.
+   * The `.gitattributes` files that git reads differently when it stages and at Finish: a file that the staged tree will not hold
+   * (ignored, or flagged skip-worktree), and a symbolic link. `add` does not read a link (it falls back to the index copy), but a
+   * checkout reads the link text of an index entry as attribute lines. A link is fine only when it is the base tree's own entry with
+   * the same link text, so staging and Finish read the same blob. Only the folders that hold a staged path matter (the base tree's
+   * and the untracked files'), and each is asked with `lstat` on the name git opens, so a case variant on a case-insensitive disk is
+   * found too; it is reported as spelled on disk. A tracked file the worktree lacks was taken out of the scratch index before `add -A`.
    */
   async function hiddenAttributes(repo: string, base: BaseListing, untracked: readonly string[], skipWorktree: readonly string[]): Promise<GitResult<string[]>> {
-    const isAttributes = (path: string) => path === ".gitattributes" || path.endsWith("/.gitattributes");
-    const staged = new Set([...base.attributes, ...untracked.filter(isAttributes)]);
+    const staged = new Set([...base.attributes.keys(), ...untracked.filter(isAttributesPath)]);
     for (const path of skipWorktree) staged.delete(path);
-    const names = [...foldersOf(untracked, new Set(base.folders))].map((folder) => (folder === "" ? ".gitattributes" : `${folder}/.gitattributes`)).filter((name) => !staged.has(name));
+    const names = [...foldersOf(untracked, new Set(base.folders))].map((folder) => (folder === "" ? ".gitattributes" : `${folder}/.gitattributes`));
+    /** Whether git reads this name differently at the two moments: "no" when absent or the same, an error when it cannot be read. */
+    const differs = async (name: string): Promise<boolean | GitError> => {
+      const path = join(repo, ...name.split("/"));
+      try {
+        const info = await lstat(path);
+        if (!info.isSymbolicLink()) return !staged.has(name);
+        const entry = base.attributes.get(name);
+        if (entry === undefined || entry.mode !== "120000" || skipWorktree.includes(name)) return true;
+        const text = await readlink(path, { encoding: "buffer" });
+        return blobHasher(entry.id, text.length).update(text).digest("hex") !== entry.id;
+      } catch (cause) {
+        if (hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR")) return false;
+        return { reason: "failed", args: ["lstat"], exitCode: null, message: `cannot read ${name}: ${cause instanceof Error ? cause.message : String(cause)}` };
+      }
+    };
     const hidden: string[] = [];
     for (let at = 0; at < names.length; at += 64) {
       const chunk = names.slice(at, at + 64);
-      const present = await Promise.all(
-        chunk.map((name) =>
-          lstat(join(repo, ...name.split("/"))).then(
-            () => true,
-            (cause: unknown) => (hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR") ? false : cause),
-          ),
-        ),
-      );
-      for (const [i, found] of present.entries()) {
-        if (found === true) hidden.push(chunk[i]!);
-        else if (found !== false) return err({ reason: "failed", args: ["lstat"], exitCode: null, message: `cannot read ${chunk[i]!}: ${found instanceof Error ? found.message : String(found)}` });
+      const answers = await Promise.all(chunk.map(differs));
+      for (const [i, answer] of answers.entries()) {
+        if (answer === true) hidden.push(await spelledOnDisk(repo, chunk[i]!));
+        else if (answer !== false) return err(answer);
       }
     }
     return ok(hidden);
@@ -1370,7 +1399,7 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
         const links = listing.value.links;
         // A tracked `.gitattributes` that the worktree lacks: while `add -A` stages an earlier path, git reads the scratch index's copy of it and keeps those attributes for the rest of the run, though the tree will not hold the file. It leaves the index first.
         const gone: string[] = [];
-        for (const name of listing.value.attributes) {
+        for (const name of listing.value.attributes.keys()) {
           if (skipWorktree.includes(name)) continue;
           const kept = await lstat(join(repo, ...name.split("/"))).then(
             () => true,
