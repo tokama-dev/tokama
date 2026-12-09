@@ -21,6 +21,8 @@ export const outDir = process.env["TOKAMA_E2E_OUT"] ?? join(appDir, "e2e-output"
 /** Playwright's wait for one element or action: shorter than the test's own timeout, so a miss names its locator. */
 const ACTION_TIMEOUT_MS = 15_000;
 const START_TIMEOUT_MS = 60_000;
+/** How long the window may take to be shown once the page has loaded. */
+const WINDOW_SHOWN_TIMEOUT_MS = 10_000;
 /** The app quits in well under a second; this is the margin for a slow CI runner. */
 const CLOSE_TIMEOUT_MS = 3_000;
 
@@ -306,7 +308,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
       page.setDefaultTimeout(ACTION_TIMEOUT_MS);
       await pinTimezone(page);
       await page.waitForLoadState("load");
-      await traceVisibility(name, app, page);
+      await waitShown(name, app, page);
       const restart = async (whileClosed?: () => void): Promise<Session> => {
         // A close that hangs fails the test here too: no silent fallback.
         const closeFailure = app === undefined ? undefined : await closeApp(app, name, tmp);
@@ -317,7 +319,7 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
         page.setDefaultTimeout(ACTION_TIMEOUT_MS);
         await pinTimezone(page);
         await page.waitForLoadState("load");
-        await traceVisibility(name, app, page);
+        await waitShown(name, app, page);
         const next = sessionOf(app, page, engineDir, tmp, restart);
         await connected(next);
         return next;
@@ -355,15 +357,24 @@ export function flow(name: string, fn: (session: Session) => Promise<void>, mode
   });
 }
 
-/** Records once per launched app whether the window counts as visible, in the main process and in the page, so the CI log shows an occluded window. */
-async function traceVisibility(name: string, app: ElectronApplication, page: Page): Promise<void> {
-  try {
-    const shown = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible());
-    const seen = await page.evaluate(() => ({ visibilityState: document.visibilityState, hidden: document.hidden }));
-    trace(name, `window isVisible=${String(shown)} visibilityState=${seen.visibilityState} hidden=${String(seen.hidden)}`);
-  } catch (error) {
-    trace(name, `visibility check failed: ${String(error).split("\n")[0]}`);
+/**
+ * Waits until the app has ordered its window in, then records once per launched app how it stands, in the main
+ * process and in the page. The page can finish loading before the window is shown (`ready-to-show`), and a window
+ * that is not shown yet gets no frames: a screenshot, and Playwright's "stable" check before a click, wait for one.
+ * A test that started in that gap timed out after 15 s on the macOS runner. Locally, 19 of 50 launches still had a
+ * hidden window when the page had loaded.
+ */
+async function waitShown(name: string, app: ElectronApplication, page: Page): Promise<void> {
+  const started = Date.now();
+  let shown: boolean | undefined;
+  for (;;) {
+    shown = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible());
+    if (shown === true || Date.now() - started > WINDOW_SHOWN_TIMEOUT_MS) break;
+    await new Promise((done) => setTimeout(done, 50));
   }
+  const seen = await page.evaluate(() => ({ visibilityState: document.visibilityState, hidden: document.hidden }));
+  trace(name, `window isVisible=${String(shown)} after ${Date.now() - started} ms visibilityState=${seen.visibilityState} hidden=${String(seen.hidden)}`);
+  if (shown !== true) throw new Error(`the window was still not shown ${WINDOW_SHOWN_TIMEOUT_MS} ms after the page loaded`);
 }
 
 async function launch(tmp: string, baseDir: string, output: string[], mode: EngineMode, extraEnv: FlowOptions["env"], sampleHome: FlowOptions["sampleHome"]): Promise<ElectronApplication> {
