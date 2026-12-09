@@ -5,13 +5,13 @@ import { filterByFlag, readChange, summarizeChange } from "./change.js";
 
 const entry = (path: string, added: number | null, removed: number | null, status = "M"): DiffEntry => ({ status, path, added, removed });
 
-type Fake = Pick<Git, "diffFiles" | "revParse" | "diffPatch" | "catBlob">;
+type Fake = Pick<Git, "diffFiles" | "lsRoot" | "diffPatch" | "catBlob">;
 const failed = { ok: false, error: { reason: "failed", args: [], exitCode: 128, message: "no" } } as const;
 
 /** A git with these root files in the base commit, this diff, this patch and these file contents (keyed "rev:path"). */
 function fakeGit(present: readonly string[], diff: readonly DiffEntry[] | "fails", options: { patch?: string; blobs?: Record<string, string> } = {}): Fake {
   return {
-    revParse: async (_dir, rev) => (present.some((name) => rev === `base:${name}`) ? { ok: true, value: "abc" } : failed),
+    lsRoot: async (_dir, rev) => (rev === "base" ? { ok: true, value: [...present] } : failed),
     diffFiles: async () => (diff === "fails" ? { ok: false, error: { reason: "failed", args: [], exitCode: 128, message: "bad object" } } : { ok: true, value: [...diff] }),
     diffPatch: async () => ({ ok: true, value: { text: options.patch ?? "", cut: false } }),
     catBlob: async (_dir, rev, path) => {

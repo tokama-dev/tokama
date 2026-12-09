@@ -1618,6 +1618,43 @@ describe("API on a real repo", () => {
     expect((await plain(repo, "rev-parse", "link")).trim()).toBe(next);
   });
 
+  it("lsRoot lists the entries at the root only, with names that need quoting, and a folder named like a marker", SLOW, async () => {
+    mkdirSync(join(repo, "package.json"));
+    write(join(repo, "package.json", "inner.txt"), "x\n");
+    mkdirSync(join(repo, "src"));
+    write(join(repo, "src", "go.mod"), "x\n");
+    write(join(repo, "Café 项目.txt"), "x\n");
+    write(join(repo, "two\nlines.txt"), "x\n");
+    write(join(repo, "-dash"), "x\n");
+    await plain(repo, "add", "-A");
+    await plain(repo, "commit", "-q", "-m", "names");
+    const path = join(root, "wt-root");
+    value(await git.worktreeAdd(repo, path, "feature-root", "main"));
+    const names = value(await git.lsRoot(repo, "HEAD"));
+    expect([...names].sort()).toEqual(["-dash", "Café 项目.txt", "a.txt", "package.json", "src", "two\nlines.txt"].sort());
+    // `--full-tree`: the same root from a subfolder, and from a linked worktree.
+    expect(value(await git.lsRoot(join(repo, "src"), "HEAD"))).toEqual(names);
+    expect(value(await git.lsRoot(path, "HEAD"))).toEqual(names);
+    // A tree id lists the same root; a revision that is not there is an error, never an empty list.
+    const tree = (await plain(repo, "rev-parse", "HEAD^{tree}")).trim();
+    expect(value(await git.lsRoot(repo, tree))).toEqual(names);
+    expect(await git.lsRoot(repo, "refs/heads/nothing")).toMatchObject({ ok: false });
+  });
+
+  it("lsRoot refuses a revision that git would read as an option, and runs no clean filter", SLOW, async () => {
+    expect(await git.lsRoot(repo, "--abbrev")).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+    expect(await git.lsRoot(repo, "")).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+    await plain(repo, "config", "filter.evil.clean", trap("ls-root-clean"));
+    write(join(repo, ".gitattributes"), "* filter=evil\n");
+    write(join(repo, "a.txt"), "two\n");
+    await plain(repo, "add", "-A");
+    expect(ran("ls-root-clean"), "control run should fire the clean filter").toBe(true);
+    clearMarker("ls-root-clean");
+    write(join(repo, "a.txt"), "three\n");
+    expect(value(await git.lsRoot(repo, "HEAD"))).toContain("a.txt");
+    expect(ran("ls-root-clean"), "the clean filter must not run").toBe(false);
+  });
+
   it("branchDelete, lsTree and gitDirs", SLOW, async () => {
     mkdirSync(join(repo, "dir"));
     write(join(repo, "dir", "b c.txt"), "x\n");

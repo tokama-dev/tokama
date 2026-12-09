@@ -381,8 +381,15 @@ describe("diffTreeChecked with a reader", () => {
       await view.catBlob(repo, "HEAD", "a.txt", 100),
       await view.revParse(repo, "main"),
       await view.revParse(other, `${base}:a.txt`),
+      await view.lsRoot(other, base),
+      await view.lsRoot(repo, "HEAD"),
+      await view.lsRoot(repo, "main"),
+      await view.lsRoot(repo, `${base}^{tree}`),
+      await view.lsRoot(repo, `${tree}:sub`),
     ]);
     for (const result of value(refused).read!) expect(result).toMatchObject({ ok: false, error: { reason: "invalid-argument" } });
+    const listed = await git.diffTreeChecked(repo, base, tree, async (view) => [await view.lsRoot(repo, base), await view.lsRoot(repo, tree)]);
+    for (const result of value(listed).read!) expect(result).toMatchObject({ ok: true });
     const allowed = await git.diffTreeChecked(repo, base, tree, async (view) => [await view.catBlob(repo, `${base}:a.txt`, "", 100).catch(() => undefined), await view.revParse(repo, `${base}^{tree}`), await view.revParse(repo, `${tree}:a.txt`)]);
     const [, baseTree, blob] = value(allowed).read!;
     expect(baseTree).toMatchObject({ ok: true });

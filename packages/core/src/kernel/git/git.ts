@@ -262,7 +262,7 @@ export type StagedTree = { readonly kind: "staged"; readonly tree: string } | { 
 const SNAPSHOT_LISTED = DIFF_LIMITS.skipped;
 
 /** The calls that show a change, on one commit and one tree, reading only objects that were hashed (see `Git.diffTreeChecked`). Same signatures as `Git`. */
-export type GitView = Pick<Git, "diffFiles" | "diffPatch" | "diffTrees" | "catBlob" | "revParse">;
+export type GitView = Pick<Git, "diffFiles" | "diffPatch" | "diffTrees" | "catBlob" | "revParse" | "lsRoot">;
 
 export interface Git {
   /**
@@ -518,6 +518,8 @@ export interface Git {
   branchDelete(repo: string, branch: string): Promise<GitResult<void>>;
   /** `ls-tree -r -z --name-only --full-tree <rev>`: every file path in the tree of `rev`. */
   lsTree(repo: string, rev: string): Promise<GitResult<string[]>>;
+  /** `ls-tree -z --name-only --full-tree <rev>`: the names of the entries at the root of the tree of `rev`, files and folders alike, with no walk below. */
+  lsRoot(repo: string, rev: string): Promise<GitResult<string[]>>;
   /**
    * Absolute paths of the repo's git dir and of its common dir. In a linked worktree the git dir
    * is `<common>/worktrees/<name>`; in the main worktree both are the same.
@@ -942,6 +944,8 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       diffTrees: async (r, f, t) => (pair(r, f, t) ? inner.diffTrees(r, f, t) : refused("this comparison")),
       catBlob: async (r, rev, path, maxBytes) => (r === repo && within(rev) ? inner.catBlob(r, rev, path, maxBytes) : refused("this revision")),
       revParse: async (r, rev) => (r === repo && within(rev) ? inner.revParse(r, rev) : refused("this revision")),
+      // Only the commit or tree the view holds, as is, never `<id>:<path>` or another name for it.
+      lsRoot: async (r, rev) => (r === repo && (rev === from || rev === to) ? inner.lsRoot(r, rev) : refused("this revision")),
     };
   };
 
@@ -1645,6 +1649,10 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     async lsTree(repo, rev) {
       const args = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", rev];
       return refuseOption(args, rev) ?? map(git(repo, args), (out) => out.split("\0").filter((path) => path !== ""));
+    },
+    async lsRoot(repo, rev) {
+      const args = ["ls-tree", "-z", "--name-only", "--full-tree", rev];
+      return refuseOption(args, rev) ?? map(git(repo, args), (out) => out.split("\0").filter((name) => name !== ""));
     },
     gitDirs: (repo) =>
       map(git(repo, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]), (out) => {
