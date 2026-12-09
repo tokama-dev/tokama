@@ -81,7 +81,12 @@ describe("the facts of a done item", () => {
   });
 
   it("warns when the workflow runs no checks, and when it has a checks step that recorded none", () => {
-    expect(rowsOf(item([plan, build, review]))[0]).toEqual(["checked", "!", "This workflow runs no checks", ""]);
+    expect(rowsOf(item([review]))[0]).toEqual(["checked", "!", "This workflow runs no checks", ""]);
+    // The step before the commit runs the repo's checks, whatever it waits for: a workflow that ends on the agent's word runs them too.
+    expect(rowsOf(item([plan, build, review]))[0]).toEqual(["checked", "!", "No checks ran", ""]);
+    const bare = { ...setup, repos: [{ ...setup.repos[0]!, checks: [] }] };
+    const row = resultView(item([plan, build, review]), bare).rows[0]!;
+    expect([row.text, row.addChecks]).toEqual(["No checks ran · this repo has no check commands", true]);
     expect(rowsOf(item([plan, build, { ...checks, attempts: [attempt()] }, review]))[0]).toEqual(["checked", "!", "No checks ran", ""]);
   });
 

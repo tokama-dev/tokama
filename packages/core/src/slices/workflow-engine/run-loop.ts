@@ -29,7 +29,10 @@ import { err, ok, type Result } from "../../kernel/result/index.js";
 import {
   CallIdSchema,
   checkStartInputs,
+  checksBeforeCommitStep,
   connectionDerivedSteps,
+  checksBefore,
+  finishCommits,
   DecisionIdSchema,
   DIFF_LIMITS,
   MAX_NOTE_CHARS,
@@ -454,16 +457,16 @@ const BEFORE_TREE_FILE = "before-tree.txt";
 const BEFORE_TREE_DONE = "done";
 
 /** Approving this step ends the item with a commit: it is the last step and the workflow commits. */
-const commitsAfter = (workflow: WorkflowRecord, stepId: StepId): boolean => workflow.steps.at(-1)?.id === stepId && workflow.finish.includes("commit");
+const commitsAfter = (workflow: WorkflowRecord, stepId: StepId): boolean => workflow.steps.at(-1)?.id === stepId && finishCommits(workflow);
 
 /**
  * The commands Tokama runs itself for a step: a `checks pass` step lists them (or takes the
- * repo's), and the step you approve that ends a workflow that commits runs the repo's when it
- * lists none. No commands: nothing runs.
+ * repo's), and the step that comes before the commit (the last one that is not a reviewer) runs the
+ * repo's, or, when `checks pass` steps come before it, the commands of all of them, each once. No commands: nothing runs.
  */
 const checkCommandsOf = (workflow: WorkflowRecord, step: WorkflowStepDef, repoChecks: readonly string[]): readonly string[] => {
   if (step.checks !== undefined) return "from" in step.checks ? repoChecks : step.checks.commands;
-  return step.doneWhen === "you approve" && commitsAfter(workflow, step.id) ? repoChecks : [];
+  return checksBeforeCommitStep(workflow)?.id === step.id ? (checksBefore(workflow, step.id, repoChecks) ?? repoChecks) : [];
 };
 
 /** Whether a passed attempt ran every one of these commands on exactly this tree, and every check it ran passed. */
@@ -1818,7 +1821,10 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
    * never gets them claimed for its tree.
    */
   const checkSummaryFor = async (ctx: Context, step: WorkflowStepDef, reviewed: string | undefined): Promise<string | undefined> => {
-    const checked = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass");
+    const beforeCommit = checksBeforeCommitStep(ctx.workflow);
+    // The step before the commit counts only when it ran checks of its own (a repo with none runs nothing there).
+    const ranChecks = (s: WorkflowStepDef) => (storedStep(ctx.item, s.id).attempts.findLast((a) => a.result === "passed")?.checks.length ?? 0) > 0;
+    const checked = reviewedSteps(ctx.workflow, ctx.workflow.steps.indexOf(step)).findLast((s) => s.doneWhen === "checks pass" || (s.id === beforeCommit?.id && ranChecks(s)));
     const attempt = checked === undefined ? undefined : storedStep(ctx.item, checked.id).attempts.findLast((a) => a.result === "passed");
     if (checked === undefined || attempt === undefined || attempt.checks.length === 0 || attempt.tree === undefined || attempt.tree !== reviewed) return undefined;
     const header = `Checks of step ${checked.name} on the tree you review:`;
@@ -2394,8 +2400,20 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       if (worktree !== undefined && baseTree?.ok === true && staged?.ok === true && staged.value === baseTree.value && (startTree !== baseTree.value || (await onlySetupFilesDiffer(item.id, worktree, baseTree.value)) === undefined)) return nothingChanged(ctx, step, attempt, said());
     }
     switch (step.doneWhen) {
-      case "agent finishes":
+      case "agent finishes": {
+        // The step before the commit runs the checks like a `checks pass` step; any other step ends on its agent's word.
+        const commands = checkCommands(ctx, step);
+        const worktree = commands.length > 0 ? worktreeOf(ctx) : undefined;
+        if (worktree !== undefined) {
+          // A tree equal to the base has nothing to commit, and a tree these commands already passed on needs no second run. A tree that cannot be read is checked.
+          const [baseTree, staged] = await Promise.all([git.revParse(worktree.path, `${worktree.baseCommit}^{tree}`), endTree !== undefined ? ok(endTree) : stage(item.id, worktree)]);
+          if (baseTree.ok && staged.ok && staged.value === baseTree.value) return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { said: said() })]);
+          if (baseTree.ok && staged.ok && checkedOn(item, staged.value, commands)) return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { tree: staged.value, said: said() })]);
+          return runChecksOf(ctx, stepId, attempt, signal, said());
+        }
+        if (commands.length > 0) return runChecksOf(ctx, stepId, attempt, signal, said());
         return passStep(item, stepId, [attemptEnded(stepId, attempt, "passed", { said: said() })]);
+      }
       case "you approve":
         // The last step of a workflow that delivers findings: they are delivered, not approved.
         if (endsWithFindings(ctx.workflow, step)) return askFindings(ctx, step, attempt, said());

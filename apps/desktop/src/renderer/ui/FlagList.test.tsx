@@ -51,6 +51,13 @@ describe("FlagList", () => {
     expect(onSelect).toHaveBeenCalledWith("new_packages");
   });
 
+  it("draws no pressed state when no `selected` is given, and an unpressed one when it is given as undefined", () => {
+    render(<FlagList view={flagsView({ files: 6, flags: FOUR })!} onSelect={vi.fn()} />);
+    expect([...container.querySelectorAll("button.flag-row")].map((button) => button.getAttribute("aria-pressed"))).toEqual([null, null, null, null]);
+    render(<FlagList view={flagsView({ files: 6, flags: FOUR })!} selected={undefined} onSelect={vi.fn()} />);
+    expect([...container.querySelectorAll("button.flag-row")].map((button) => button.getAttribute("aria-pressed"))).toEqual(["false", "false", "false", "false"]);
+  });
+
   it("is plain lines without a handler", () => {
     render(<FlagList view={flagsView({ files: 6, flags: FOUR })!} />);
     expect(container.querySelectorAll("button")).toHaveLength(0);

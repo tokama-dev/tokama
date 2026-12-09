@@ -252,11 +252,13 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
   if (item.outcome?.kind === "no_action_needed") return undefined;
   // A workflow whose last step you approve commits (the item does not record a template that finishes without a commit), and runs the repo's check commands before it asks; a repo with none says so, and offers to add some.
   // With "Commit by itself" on, the last step waits for checks instead, and a repo with none commits right after the agent.
-  if (item.steps.at(-1)?.doneWhen === "you approve" || (item.commitByItself === true && item.steps.at(-1)?.doneWhen === "checks pass")) {
+  // The step before the commit (the last one that is not a reviewer step) runs the repo's checks, whatever it waits for.
+  const beforeCommit = item.steps.findLast((step) => step.doneWhen !== "reviewer approves");
+  if (beforeCommit !== undefined || (item.commitByItself === true && item.steps.at(-1)?.doneWhen === "checks pass")) {
     const repo = setup?.repos.find((candidate) => candidate.id === item.repoIds[0]);
     if (repo !== undefined && repo.checks.length === 0) return { key: "checked", label, mark: MARKS.warn, text: "No checks ran · this repo has no check commands", addChecks: true };
   }
-  const workflowRuns = item.steps.some((step) => step.doneWhen === "checks pass") || item.steps.at(-1)?.doneWhen === "you approve";
+  const workflowRuns = item.steps.some((step) => step.doneWhen === "checks pass") || beforeCommit !== undefined;
   if (!workflowRuns) return { key: "checked", label, mark: MARKS.warn, text: "This workflow runs no checks" };
   return item.state === "done" ? { key: "checked", label, mark: MARKS.warn, text: "No checks ran" } : { key: "checked", label, mark: MARKS.none, text: "Checks did not run" };
 }

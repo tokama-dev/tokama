@@ -609,6 +609,11 @@ export const DecisionSchema = z.strictObject({
   hasDiff: z.boolean().optional(),
   /** For a step you approve: the attempt (of the step at `stepIndex`) whose check commands all passed on exactly the tree the question is about; absent when no check ran on it. */
   checked: z.strictObject({ stepIndex: z.int().nonnegative(), attempt: z.int().positive() }).optional(),
+  /**
+   * For a step you approve: what runs checks after it. `listed` is a later step that is a `checks pass` step or lists its own commands;
+   * `repo` is the step before the commit, which runs the repo's commands, sent only when the repo lists some. Absent: no later step runs checks.
+   */
+  laterChecks: z.enum(["listed", "repo"]).optional(),
   /** For a step you approve whose agent said no change is needed: ending the item with its answer is what the question proposes. */
   proposes: z.literal("no_change").optional(),
   /** For a setup command that did not pass, at the start or before a step's checks. */

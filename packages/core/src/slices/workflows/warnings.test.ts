@@ -29,8 +29,10 @@ const workflow = (...steps: Array<[string, string]>): WorkflowRecord =>
   });
 
 describe("workflowWarnings", () => {
-  it("warns about a non-reviewer step after the last checks step", () => {
-    expect(workflowWarnings(workflow(["build", "checks pass"], ["polish", "agent finishes"]))).toEqual([expect.stringContaining("Step polish comes after the last checks")]);
+  it("warns about a non-reviewer step after the last checks step, except the one before the commit, which runs the repo's checks", () => {
+    expect(workflowWarnings(workflow(["build", "checks pass"], ["polish", "agent finishes"], ["docs", "agent finishes"]))).toEqual([expect.stringContaining("Step polish comes after the last checks")]);
+    expect(workflowWarnings(workflow(["build", "checks pass"], ["polish", "agent finishes"]))).toEqual([]);
+    expect(workflowWarnings(workflow(["build", "checks pass"], ["polish", "you approve"], ["review", "reviewer approves"]))).toEqual([]);
   });
 
   it("has nothing to say about a reviewer after the checks, a plan before them, or a workflow without checks", () => {

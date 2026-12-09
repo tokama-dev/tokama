@@ -620,6 +620,7 @@ describe("run loop: done_when", () => {
   });
 
   it("reviewer approves: changes go back to build with the reviewer's words; build's attempt numbers continue; approve finishes", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED), edits({ "app.txt": "fixed\nwith a test\n" })]);
     const reviewer = fakeRuntime([says("Add a test.\nVERDICT: changes"), says("Looks good.\n\nVERDICT: approve")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
@@ -711,6 +712,7 @@ describe("run loop: done_when", () => {
   });
 
   it("reviewer approves: a reply without a strict verdict line is a run failure, not counted", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const reviewer = fakeRuntime([says("I approve this change."), says("VERDICT: approve")]);
     const builder = fakeRuntime([edits(FIXED)]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });

@@ -18,6 +18,7 @@ describe("run loop: item diff", () => {
   const shown = (files: readonly { path: string; status: string; added: number | null; removed: number | null }[]) => files.map((f) => [f.path, f.status, f.added, f.removed]);
 
   it("a done item not merged: its commit against the base commit; files left in the worktree after Done are not in it", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([{ id: "build" }]));
     expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
@@ -109,6 +110,7 @@ describe("run loop: item diff", () => {
   });
 
   it("a merged commit that is no longer in the repo is gone, not an error; a repo that does not read is an error", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const loop = engine(fakeRuntime([edits(FIXED)]));
     const id = await start(loop, workflow([{ id: "build" }]));
     expect((await loop.finishItem(id, "merge")).ok).toBe(true);
@@ -310,6 +312,7 @@ describe("run loop: what the step's agent says", () => {
   });
 
   it("a review loop: each attempt of the editing step records its tree and what it changed since the attempt before, the first against the base commit; the reviewer records none", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED, "Built.\nHEADLINE: Built it."), edits({ "app.txt": "fixed\nwith a test\n" }, "Built.\nHEADLINE: Built it with a test.\nSINCE: Added a test line.")]);
     const reviewer = fakeRuntime([says("Add a test.\nHEADLINE: A test is missing.\nVERDICT: changes"), says("Looks good.\n\nVERDICT: approve\nHEADLINE: Ready.")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
@@ -347,6 +350,7 @@ describe("run loop: what the step's agent says", () => {
   });
 
   it("a reviewer's prompt has the headline rule above the verdict rule; its attempts record the headline for both verdicts, written above or below the verdict", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED, "Built.\nHEADLINE: Built it."), edits({ "app.txt": "fixed\nwith a test\n" }, "Built.\nHEADLINE: Added a test.")]);
     const reviewer = fakeRuntime([says("Add a test.\nHEADLINE: One test is missing.\nPOINT: app.txt\nVERDICT: changes"), says("Looks good.\n\nVERDICT: approve\nHEADLINE: Ready to merge.")]);
     const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
@@ -858,12 +862,12 @@ describe("run loop: checks before the commit question", () => {
     expect(riskOf(id)).toEqual({ level: "low", reasons: ["small_checked"] });
   });
 
-  it("a tree that passed other commands is checked with the repo's commands", SLOW, async () => {
+  it("a tree that passed a checks step's own commands is not checked again with the repo's: the step before the commit takes those commands", SLOW, async () => {
     withChecks("grep -q fixed app.txt", "grep -c fixed app.txt");
     const loop = engine(fakeRuntime([edits(FIXED), says("Nothing more to change.")]));
     const id = await start(loop, workflow([QUIET_CHECKED, CHANGE]));
-    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check grep -q fixed app.txt passed", "check grep -q fixed app.txt passed", "check grep -c fixed app.txt passed"]);
-    expect(item(id).steps[1]?.attempts[0]?.checks).toHaveLength(2);
+    expect(story(id).filter((line) => line.startsWith("check "))).toEqual(["check grep -q fixed app.txt passed"]);
+    expect(item(id).steps[1]?.attempts[0]?.checks).toHaveLength(0);
   });
 
   it("a check that the command policy refuses is a failed check on the question, not a stop of the item; its log says why", SLOW, async () => {
@@ -883,6 +887,142 @@ describe("run loop: checks before the commit question", () => {
     withChecks("grep -q fixed app.txt");
     const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([CHANGE]));
     expect(openDecision(id)?.detail).toContain("Request changes sends your note and the failed check's output to");
+  });
+});
+
+describe("run loop: the step before the commit runs the repo's checks, whatever it waits for", () => {
+  const CHECK = "grep -q fixed app.txt";
+  const REVIEW: StepInput = { id: "review", agentId: "reviewer", doneWhen: "reviewer approves" };
+  const APPROVED = says("Fine.\nVERDICT: approve");
+  const checkLines = (id: ItemId) => story(id).filter((line) => line.startsWith("check "));
+  const treeOfCommit = async (id: ItemId) => plain(repo.path, "rev-parse", `${item(id).outcome?.commits?.[0]?.commit}^{tree}`);
+
+  it("a last step that ends on the agent's word passes only when the checks pass on its tree, and commits that tree", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "build" }]));
+    expect(checkLines(id)).toEqual([`check ${CHECK} passed`]);
+    const attempt = item(id).steps[0]?.attempts[0];
+    expect(attempt).toMatchObject({ result: "passed", checks: [{ command: CHECK, passed: true }] });
+    expect(item(id).state).toBe("done");
+    expect(await treeOfCommit(id)).toBe(attempt?.tree);
+  });
+
+  it("finish: [pull-request] commits in finish() all the same, so its last step is checked too", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "build" }], { finish: ["pull-request"] }));
+    expect(checkLines(id)).toEqual([`check ${CHECK} passed`]);
+    expect(item(id).outcome?.commits).toHaveLength(1);
+    expect(await treeOfCommit(id)).toBe(item(id).steps[0]?.attempts[0]?.tree);
+  });
+
+  it("a failed check commits nothing and its output goes to the next attempt", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const runtime = fakeRuntime([edits(WRONG), edits(FIXED)]);
+    const id = await start(engine(runtime), workflow([{ id: "build", ifFailed: { action: "retry" }, maxAttempts: 3 }]));
+    expect(item(id).steps[0]?.attempts.map((a) => a.result)).toEqual(["failed", "passed"]);
+    expect(runtime.calls[1]!.request.prompt).toContain('name="last check output"');
+    expect(runtime.calls[1]!.request.prompt).toContain(`$ ${CHECK} (exit 1)`);
+    expect(item(id).steps[0]?.attempts[0]?.tree).toBeUndefined();
+    expect(await plain(repo.path, "show", `${item(id).outcome?.commits?.[0]?.commit}:app.txt`)).toBe("fixed");
+  });
+
+  it("a check that keeps failing ends in the failure question with no commit", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([{ id: "build" }]));
+    expect(item(id).steps[0]?.attempts[0]?.result).toBe("failed");
+    expect(item(id).outcome).toBeUndefined();
+    expect(openDecision(id)?.kind).toBe("after_failure");
+    expect(await plain(repo.path, "rev-parse", "main")).toBe(item(id).worktrees[0]?.baseCommit);
+  });
+
+  it("a build step then a reviewer: the reviewer gets the checks block, and the checked tree is committed", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const reviewer = fakeRuntime([APPROVED]);
+    const builder = fakeRuntime([edits(FIXED)]);
+    const id = await start(engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) }), workflow([{ id: "build" }, REVIEW]));
+    expect(checkLines(id)).toEqual([`check ${CHECK} passed`]);
+    expect(reviewer.calls[0]!.request.prompt).toContain("Checks of step build on the tree you review:");
+    expect(item(id).state).toBe("done");
+    expect(await treeOfCommit(id)).toBe(item(id).steps[0]?.attempts[0]?.tree);
+  });
+
+  it("you approve then a reviewer: the checks run before the question, and the reviewer gets them", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const reviewer = fakeRuntime([APPROVED]);
+    const builder = fakeRuntime([edits(FIXED)]);
+    const loop = engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) });
+    const id = await start(loop, workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }, REVIEW]));
+    expect(story(id).indexOf(`check ${CHECK} passed`)).toBeLessThan(story(id).indexOf("decision plan_approval change"));
+    await answer(loop, id, "approve");
+    expect(reviewer.calls[0]!.request.prompt).toContain("Checks of step change on the tree you review:");
+    expect(item(id).state).toBe("done");
+    expect(await treeOfCommit(id)).toBe(item(id).steps[0]?.attempts[0]?.tree);
+  });
+
+  it("a repo with no checks still commits and runs nothing", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "build" }]));
+    expect(checkLines(id)).toEqual([]);
+    expect(item(id).state).toBe("done");
+    expect(item(id).outcome?.commits).toHaveLength(1);
+  });
+
+  it("finish: [findings] or [document] with edit access commits through finish() too: a failing check commits nothing", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    for (const finish of ["findings", "document"]) {
+      const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([{ id: "build" }], { finish: [finish] }));
+      expect(checkLines(id)).toEqual([`check ${CHECK} exit 1`]);
+      expect(item(id).steps[0]?.attempts[0]?.result).toBe("failed");
+      expect(item(id).outcome).toBeUndefined();
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(item(id).worktrees[0]?.baseCommit);
+    }
+  });
+
+  it("a last step that changes nothing runs no check, and one on a tree the commands already passed on runs none again", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const none = await start(engine(fakeRuntime([says("Nothing to change.")])), workflow([{ id: "scope" }], { finish: ["findings"] }));
+    expect(checkLines(none)).toEqual([]);
+    expect(item(none).steps[0]?.attempts[0]).toMatchObject({ result: "passed" });
+    const again = await start(engine(fakeRuntime([edits(FIXED), says("Nothing more.")])), workflow([{ ...BUILD_CHECKED, checks: { from: "repo" } }, { id: "polish" }]));
+    expect(checkLines(again)).toEqual([`check ${CHECK} passed`]);
+    expect(item(again).steps[1]?.attempts[0]?.tree).toBe(item(again).steps[0]?.attempts[0]?.tree);
+    expect(item(again).state).toBe("done");
+  });
+
+  it("a last step after a checks step with its own commands runs those commands, not the repo's", SLOW, async () => {
+    setRepo({ ...repo, checks: ["true"] });
+    const id = await start(engine(fakeRuntime([edits(FIXED), edits({ "app.txt": "polished away\n" })])), workflow([QUIET_CHECKED, { id: "polish" }]));
+    expect(checkLines(id)).toEqual([`check ${CHECK} passed`, `check ${CHECK} exit 1`]);
+    expect(item(id).steps[1]?.attempts[0]).toMatchObject({ result: "failed" });
+    expect(item(id).outcome).toBeUndefined();
+  });
+
+  it("two checks steps, own commands and the repo's in either order: the last step runs both sets, so a change that breaks either is not committed", SLOW, async () => {
+    setRepo({ ...repo, checks: ["test -f app.txt"] });
+    const lint: StepInput = { id: "lint", doneWhen: "checks pass", checks: { from: "repo" }, ifFailed: { action: "retry" }, maxAttempts: 3 };
+    for (const order of [[QUIET_CHECKED, lint], [lint, QUIET_CHECKED]]) {
+      const id = await start(engine(fakeRuntime([edits(FIXED), says("Fine."), edits({ "app.txt": "polished away\n" })])), workflow([...order, { id: "polish" }]));
+      expect(story(id)).toContain(`check ${CHECK} exit 1`);
+      expect(item(id).steps[2]?.attempts[0]).toMatchObject({ result: "failed" });
+      expect(item(id).outcome).toBeUndefined();
+    }
+    const kept = await start(engine(fakeRuntime([edits(FIXED), says("Fine."), edits({ "app.txt": "fixed\npolished\n" })])), workflow([QUIET_CHECKED, lint, { id: "polish" }]));
+    expect(item(kept).steps[2]?.attempts[0]?.checks.map((c) => c.command)).toEqual([CHECK, "test -f app.txt"]);
+    expect(item(kept).state).toBe("done");
+  });
+
+  it("finish: [pull-request] with a last step you approve says a commit follows the approval", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["pull-request"] }));
+    expect(openDecision(id)?.detail).toContain("Nothing is committed until you approve");
+    expect(openDecision(id)?.choices.map((c) => c.label)).toContain("Approve and commit");
+  });
+
+  it("a step before the last runs no checks of its own", SLOW, async () => {
+    setRepo({ ...repo, checks: [CHECK] });
+    const id = await start(engine(fakeRuntime([edits(FIXED), says("Done.")])), workflow([{ id: "first" }, { id: "last" }]));
+    expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
+    expect(item(id).steps[1]?.attempts[0]?.checks).toHaveLength(1);
   });
 });
 

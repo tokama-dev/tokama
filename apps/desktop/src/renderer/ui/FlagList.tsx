@@ -48,7 +48,10 @@ function Named({ flag }: { readonly flag: Flag }) {
 
 export interface FlagListProps {
   readonly view: FlagsView;
-  /** The flag the Diff tab is cut to, drawn pressed. */
+  /**
+   * The flag the Diff tab is cut to, drawn pressed. Pass the prop (even as `undefined`, for none picked) to make
+   * the buttons toggles; leave it out and they are plain buttons with no pressed state.
+   */
   readonly selected?: FlagKind | undefined;
   /** A click on a flag; without it the flags are plain lines. */
   readonly onSelect?: ((kind: FlagKind) => void) | undefined;
@@ -57,7 +60,9 @@ export interface FlagListProps {
 }
 
 /** The flags, six lines and then "N more flags" that shows the rest. */
-export function FlagList({ view, selected, onSelect, label = "Flags" }: FlagListProps) {
+export function FlagList(props: FlagListProps) {
+  const { view, selected, onSelect, label = "Flags" } = props;
+  const toggles = "selected" in props;
   const [all, setAll] = useState(false);
   const flags = all ? view.all : view.shown;
   return (
@@ -77,7 +82,7 @@ export function FlagList({ view, selected, onSelect, label = "Flags" }: FlagList
               {onSelect === undefined ? (
                 <span className="flag-row">{body}</span>
               ) : (
-                <Button variant="plain" className="flag-row" aria-pressed={selected === flag.kind} onClick={() => onSelect(flag.kind)}>
+                <Button variant="plain" className="flag-row" aria-pressed={toggles ? selected === flag.kind : undefined} onClick={() => onSelect(flag.kind)}>
                   {body}
                 </Button>
               )}

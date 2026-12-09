@@ -433,6 +433,7 @@ describe("run loop: an agent's question", () => {
   });
 
   it("is not read from a reviewer's reply", SLOW, async () => {
+    setRepo({ ...repo, checks: [] });
     const builder = fakeRuntime([edits(FIXED)]);
     const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nASK: why?\nVERDICT: approve")]);
     const id = await start(engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder) }), workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));

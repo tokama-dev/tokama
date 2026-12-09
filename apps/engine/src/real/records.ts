@@ -23,7 +23,10 @@ import {
   REPLY_ID,
   REQUEST_CHANGES_ID,
   hostedRepo,
+  checksBeforeCommitStep,
+  finishCommits,
   itemRisk,
+  laterChecks,
   noteRecords,
   type ItemKind,
   type ItemRecord,
@@ -72,7 +75,7 @@ function approvalOf(open: StoredDecision, workflow: WorkflowRecord | undefined) 
   const step = workflow?.steps[at];
   const next = at < 0 ? undefined : workflow?.steps[at + 1];
   const last = step !== undefined && next === undefined;
-  return { step, next, commits: last && workflow!.finish.includes("commit"), files: open.change?.files };
+  return { step, next, commits: last && finishCommits(workflow!), files: open.change?.files };
 }
 
 /** What the decision asks, in the words of the step it is about: the engineer reads the question, not the kind. */
@@ -143,17 +146,21 @@ export function stageOf(step: Pick<WorkflowStepDef, "doneWhen">): Stage {
 export const privacyOf = (steps: readonly Pick<WorkflowStepDef, "data">[]): ItemRecord["privacy"] =>
   steps.every((step) => step.data === "none") ? "local_only" : "local_and_cloud";
 
-/** The item as the API serves it; undefined for a deleted item. */
+/**
+ * The item as the API serves it; undefined for a deleted item.
+ */
 export function toItemRecord(item: StoredItem): ItemRecord | undefined {
   if (item.deleted) return undefined;
   const parsed = parseWorkflowRecord(item.workflow.record);
   const workflow = parsed.ok ? parsed.value : undefined;
   const defs = new Map(workflow?.steps.map((step) => [step.id as string, step]));
   const running = openAttempt(item);
+  // The step before the commit runs checks of its own after its agent, whatever it waits for.
+  const checksStepId = workflow === undefined ? undefined : checksBeforeCommitStep(workflow)?.id;
 
   const steps: StepRecord[] = item.steps.map((step) => {
     const def = defs.get(step.id);
-    const checking = def?.doneWhen === "checks pass" && running?.step.id === step.id && running.attempt.processes.some((p) => p.role === "check");
+    const checking = (def?.doneWhen === "checks pass" || (def !== undefined && def.id === checksStepId)) && running?.step.id === step.id && running.attempt.processes.some((p) => p.role === "check");
     const attempts = step.attempts.slice(-MAX_ATTEMPTS_SHOWN).map((attempt) => toAttempt(item, step.id, attempt));
     // Runs and the limit count the current round: a step sent back to starts again from run 1.
     const round = def && { runs: countedAttempts(step), maxAttempts: attemptLimit(item, step, def.maxAttempts) };
@@ -484,6 +491,8 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
   const def = workflow?.steps.find((step) => step.id === open.stepId);
   const runLimit = stored !== undefined && def !== undefined ? attemptLimit(item, stored, def.maxAttempts) : undefined;
   const checked = open.kind === "plan_approval" && open.tree !== undefined ? checkedAttempt(item, open.tree) : undefined;
+  // "repo" is sent whether or not the repo lists commands now: the desktop reads the live setup, so adding checks changes the card at once.
+  const later = open.kind === "plan_approval" && workflow !== undefined && open.stepId !== undefined ? laterChecks(workflow, open.stepId) : undefined;
   return {
     id: open.id,
     kind: open.kind,
@@ -495,6 +504,7 @@ function toDecision(item: StoredItem, workflow: WorkflowRecord | undefined): Dec
     // A failed commit keeps the Diff tab of the change that was approved.
     ...((open.kind === "plan_approval" || open.kind === "commit_failure") && open.tree !== undefined && (open.change?.files ?? 1) > 0 && { hasDiff: true }),
     ...(checked !== undefined && { checked }),
+    ...(later !== undefined && { laterChecks: later }),
     ...(open.kind === "plan_approval" && open.proposes !== undefined && { proposes: open.proposes }),
     ...(open.setupFailed !== undefined && { setupFailed: open.setupFailed }),
     ...(open.asks !== undefined && { asks: open.asks }),
