@@ -1,9 +1,11 @@
 // kernel/git: every git call Tokama makes, hardened so that a repo's config, hooks and attributes
 // (written by an agent or shipped in a cloned repo) never make it run code. Not a sandbox.
 export {
+  ATTR_SOURCE_GIT_VERSION,
   DIFF_SAFE,
   GIT_ENV,
   GIT_SAFE_CONFIG,
+  MERGE_BASE_GIT_VERSION,
   MIN_GIT_VERSION,
   NO_LAZY_FETCH_GIT_VERSION,
   SNAPSHOT_LIMITS,

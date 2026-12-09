@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SNAPSHOT_LIMITS } from "../../kernel/git/index.js";
+import { MERGE_BASE_GIT_VERSION, SNAPSHOT_LIMITS } from "../../kernel/git/index.js";
+import { gitAtLeast } from "../../kernel/git/testing/installed-git.js";
 import type { AgentRuntime } from "../../kernel/ports/index.js";
 import { parseWorkflowRecord, type ItemId, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import { builtinWorkflowVersion } from "../workflows/index.js";
@@ -71,6 +72,13 @@ describe("run loop: item diff", () => {
     const before = await plain(repo.path, "rev-parse", "main");
     expect((await loop.finishItem(second, "merge")).ok).toBe(true);
     await loop.settled(second);
+    // Below git 2.40 Finish refuses a merge of a main that moved on, so the item stays unmerged and its diff is the worktree's.
+    if (!gitAtLeast(MERGE_BASE_GIT_VERSION)) {
+      expect(item(second).finish?.failed?.detail).toMatch(/^Your git is older than 2\.40, /);
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(before);
+      expect(await loop.itemDiff(second)).toMatchObject({ ok: true, value: { kind: "worktree" } });
+      return;
+    }
     const viaMerge = await loop.itemDiff(second);
     if (!viaMerge.ok || viaMerge.value.kind !== "merged") throw new Error(JSON.stringify(viaMerge));
     expect(viaMerge.value.parent).toBe(before);
