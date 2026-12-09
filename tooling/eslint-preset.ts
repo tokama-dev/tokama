@@ -16,11 +16,15 @@ import js from "@eslint/js";
 import type { ESLint } from "eslint";
 import { defineConfig, globalIgnores } from "eslint/config";
 import boundaries from "eslint-plugin-boundaries";
+import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 // The plugin is CommonJS and its types describe `exports.default`, but Node hands ESM the
 // `module.exports` object, which is the plugin itself.
 const boundariesPlugin = boundaries as unknown as ESLint.Plugin;
+
+// The plugin's `configs.flat` entry does not fit ESLint's plugin type, so only its rules are used.
+const reactHooksPlugin = reactHooks as unknown as ESLint.Plugin;
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -343,6 +347,12 @@ export default defineConfig(
     files: [desktopFiles("renderer/")],
     ignores: [`${DESKTOP}/renderer/ui/**`, "**/*.test.{ts,tsx}"],
     rules: { "no-restricted-syntax": ["error", ...UI_PRIMITIVES] },
+  },
+  // A hook after an early return blanks a screen: hooks run in the same order on every render.
+  {
+    files: [desktopFiles("renderer/")],
+    plugins: { "react-hooks": reactHooksPlugin },
+    rules: { "react-hooks/rules-of-hooks": "error" },
   },
   {
     files: [desktopFiles("preload/")],

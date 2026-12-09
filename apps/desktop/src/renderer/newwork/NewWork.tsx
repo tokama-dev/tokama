@@ -71,7 +71,7 @@ const TEXT = {
   notConnected: "Not connected to the engine. Try again when it is back.",
   failed: (message: string) => `Could not start the work: ${message}`,
   instead: (name: string) => `${name} lets you review the diff yourself instead.`,
-  use: (name: string) => `Use ${name}`,
+  switchTo: (name: string) => `Use ${name}`,
   commitSwitch: "Commit by itself when the checks pass",
   noChecksNote: (repo: string) => `${repo} has no checks: switched on, it commits right after the builder.`,
   question: (name: string) => `Reads like a question. ${name} answers it and changes no file.`,
@@ -634,7 +634,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
                   <>
                     {" "}
                     <Button variant="link" inline onClick={() => choose(ask.id)}>
-                      {TEXT.use(ask.name)}
+                      {TEXT.switchTo(ask.name)}
                     </Button>
                   </>
                 )}
@@ -645,7 +645,7 @@ export function NewWork({ bridge, setup, ref, repoId, onStarted, onOpenRepos, dr
               <p className="np-suggest">
                 {TEXT.instead(blocked.instead.name)}{" "}
                 <Button variant="link" inline onClick={() => choose(blocked.instead!.id)}>
-                  {TEXT.use(blocked.instead.name)}
+                  {TEXT.switchTo(blocked.instead.name)}
                 </Button>
               </p>
             )}

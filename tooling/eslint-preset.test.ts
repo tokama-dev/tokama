@@ -311,6 +311,12 @@ describe("eslint preset: desktop", () => {
     expect(await errorRules(`${desktop}/renderer/drawer/virtual.test.tsx`, code)).toEqual([]);
   });
 
+  it("refuses a hook after an early return in a screen", async () => {
+    const code = 'import { useState } from "react";\nexport const Screen = ({ off }: { off: boolean }) => {\n  if (off) return null;\n  const [n] = useState(0);\n  return n;\n};';
+    expect(await errorRules(`${desktop}/renderer/drawer/virtual.tsx`, code)).toEqual(["react-hooks/rules-of-hooks"]);
+    expect(await errorRules(`${desktop}/renderer/drawer/virtual.tsx`, code.replace("if (off) return null;\n  ", "").replace("return n;", "return off ? null : n;"))).toEqual([]);
+  });
+
   it("lets desktop tests use Node, but not core internals", async () => {
     expect(await errorRules(`${desktop}/renderer/virtual.test.tsx`, 'import "node:fs";\nimport "../main/policy.js";')).toEqual([]);
     expect(await errorRules(`${desktop}/preload/virtual.test.ts`, 'import "node:fs";')).toEqual([]);

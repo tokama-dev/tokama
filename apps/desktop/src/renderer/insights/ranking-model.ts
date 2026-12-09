@@ -5,7 +5,7 @@
 // (pay per use) or tokens (a local model, which has no limit). Rows of two tools never share a list.
 import type { AiCliId, CliPlan, UsageReport } from "@tokama/core";
 import { cliName } from "../model.js";
-import { formatCost, formatTokens, isPayPerUse, limitShare, liveWindows, usePercent } from "./usage-model.js";
+import { formatCost, formatTokens, isPayPerUse, limitShare, liveWindows, percentOfUse } from "./usage-model.js";
 
 type Week = NonNullable<UsageReport["week"]>;
 type StepRow = Week["steps"][number];
@@ -111,7 +111,7 @@ export function measure(source: Source, plan: CliPlan | undefined): Measure {
   if (source.cliId === "ollama" || isPayPerUse(plan)) return { unit: "tokens", value: source.tokens, text: formatTokens(source.tokens) };
   if (source.sharePercent !== undefined) return { unit: "limit", value: source.sharePercent, text: limitShare(source.sharePercent) };
   const part = source.tokamaPercent ?? 0;
-  return { unit: "use", value: part, text: usePercent(part) };
+  return { unit: "use", value: part, text: percentOfUse(part) };
 }
 
 const sum = (rows: readonly (number | undefined)[]): number => rows.reduce<number>((total, value) => total + (value ?? 0), 0);
@@ -126,7 +126,7 @@ function stepNode(step: StepRow, plan: CliPlan | undefined): StepNode {
   const items = step.items.map((item): SubRow => ({ ...itemMeasure(item), itemId: item.itemId, title: item.title, facts: plural(item.runs, "run") }));
   const left = step.itemCount - step.items.length;
   const rest = Math.max(0, own.value - sum(items.map((item) => item.value)));
-  const restText = own.unit === "tokens" ? formatTokens(Math.round(rest)) : own.unit === "limit" ? limitShare(rest) : own.unit === "use" ? usePercent(rest) : formatCost(rest, step.costEstimated);
+  const restText = own.unit === "tokens" ? formatTokens(Math.round(rest)) : own.unit === "limit" ? limitShare(rest) : own.unit === "use" ? percentOfUse(rest) : formatCost(rest, step.costEstimated);
   return {
     ...own,
     key: `step:${step.workflowId}:${step.stepId}:${step.agentId}:${step.cliId}:${step.model}`,

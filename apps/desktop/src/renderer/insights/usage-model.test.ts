@@ -23,7 +23,7 @@ import {
   shareText,
   toolColour,
   usageTools,
-  usePercent,
+  percentOfUse,
   windowLabel,
   windowShort,
   workflowName,
@@ -163,7 +163,7 @@ describe("times and numbers", () => {
 
   it("writes a part of a limit with a tilde, one decimal under 10, and a part of use as a whole percent", () => {
     expect([27, 5.1, 0.94, 0.02, 99.6, 8, 1.04].map(limitShare)).toEqual(["~27%", "~5.1%", "~0.9%", "<0.1%", "~100%", "~8%", "~1%"]);
-    expect([39, 0.3, 0].map(usePercent)).toEqual(["39%", "<1%", "0%"]);
+    expect([39, 0.3, 0].map(percentOfUse)).toEqual(["39%", "<1%", "0%"]);
   });
 
   it("counts down to a reset in minutes, hours or days, and says when it is", () => {
