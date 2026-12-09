@@ -413,19 +413,43 @@ describe("long work list", () => {
       const finish = (item: ItemRecord) => fake.pushItem({ ...item, state: "done" } as ItemRecord);
       const all = [ITEMS.working, second, third];
       const order = () => $$(".card[data-item-id]").flatMap((el) => all.filter((item) => item.id === (el as HTMLElement).dataset["itemId"]));
-      const [first, middle, last] = order() as [ItemRecord, ItemRecord, ItemRecord];
-      // The first card finishes: the next one takes its place and the focus.
-      await focus(first);
-      await finish(first);
-      expect(document.activeElement).toBe(card(middle));
+      const [first, middle, last] = order() as [ItemRecord, ItemRecord, ItemRecord];      // A card with cards on both sides finishes: the one below it takes the focus, not the one above.
+      await focus(middle);
+      await finish(middle);
+      expect(document.activeElement).toBe(card(last));
       // The last card finishes: the one before it gets the focus.
       await focus(last);
       await finish(last);
-      expect(document.activeElement).toBe(card(middle));
+      expect(document.activeElement).toBe(card(first));
       // The only card finishes: the column heading gets it.
-      await finish(middle);
+      await finish(first);
       expect(document.activeElement?.classList.contains("column-heading")).toBe(true);
     });
+  });
+
+  it("moves no focus to a neighbour when the card whose drawer is open leaves the board", async () => {
+    const second = { ...ITEMS.working, id: "item_00000000-0000-4000-8000-00000000f002", title: "Second", createdAt: NOW - 3 * 60_000 } as ItemRecord;
+    const queued = { ...ITEMS.queued, id: "item_00000000-0000-4000-8000-00000000f004", workflowId: ITEMS.working.workflowId } as ItemRecord;
+    const fake = await mount(fakeBridge(CONNECTED, { boardItems: [...items, second, queued] }));
+    await click($$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === "Emergency investigator"));
+    await click($$('[aria-label="Layout"] button').find((el) => el.textContent?.includes("Board")));
+    const card = (item: ItemRecord) => $(`.card[data-item-id="${item.id}"]`) as HTMLElement;
+    await click(card(ITEMS.working as ItemRecord));
+    card(ITEMS.working as ItemRecord).focus();
+    await act(async () => card(ITEMS.working as ItemRecord).dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    expect(document.activeElement).toBe(card(ITEMS.working as ItemRecord));
+    await fake.pushItem({ ...(ITEMS.working as ItemRecord), state: "done" } as ItemRecord);
+    expect($(`.card[data-item-id="${ITEMS.working.id}"]`)).toBeNull();
+    expect(document.activeElement).not.toBe(card(second));
+  });
+
+  it("counts a finished item in its day header before the list answers", async () => {
+    const fake = await mount(fakeBridge(CONNECTED, { boardItems: [...items, ...history(120)] }));
+    await click(segment("Done"));
+    await choose("30d");
+    expect(days()[0]).toBe("Today6");
+    await fake.pushItem({ ...(ITEMS.working as ItemRecord), state: "done", createdAt: NOW - 60_000 });
+    expect(days()[0]).toBe("Today7");
   });
 
   it("shows a group as loading while its first page is on its way, never the board's rows", async () => {

@@ -20,12 +20,12 @@ export interface BoardProps {
 }
 
 export function Board({ items, notLoaded = 0, agents, workflow, selectedItemId, onSelect, now, onOpenFull }: BoardProps) {
-  const focus = useFocusFollow();
+  const focus = useFocusFollow(selectedItemId);
   return (
     <div className="columns" onFocus={focus.onFocus} onBlur={focus.onBlur}>
       {boardColumns(items, workflow).map((column) => (
         <section key={column.key} className="column" aria-labelledby={`column-${column.key}`}>
-          <h3 className="column-heading" id={`column-${column.key}`}>
+          <h3 className="column-heading" tabIndex={-1} id={`column-${column.key}`}>
             <span className="column-name ellipsis" title={column.name}>
               {column.name}
             </span>

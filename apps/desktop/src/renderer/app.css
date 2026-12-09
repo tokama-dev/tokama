@@ -1149,6 +1149,15 @@
   color: var(--muted);
 }
 
+.column-heading:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.column-heading:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .column-count {
   font-size: var(--text-xs);
   letter-spacing: 0;

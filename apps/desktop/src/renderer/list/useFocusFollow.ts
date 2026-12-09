@@ -26,12 +26,11 @@ const placeOf = (element: Element | null): Place | undefined => {
 function neighbour({ column, index }: Place): HTMLElement | undefined {
   if (!column.isConnected) return undefined;
   const cards = cardsOf(column);
-  const heading = column.querySelector<HTMLElement>(".column-heading") ?? undefined;
-  if (heading !== undefined) heading.tabIndex = -1;
-  return cards[index] ?? cards[index - 1] ?? heading;
+  return cards[index] ?? cards[index - 1] ?? column.querySelector<HTMLElement>(".column-heading") ?? undefined;
 }
 
-export function useFocusFollow() {
+/** `reading` is the item whose drawer is open: when it is gone, focus stays where the user reads, not on a neighbour. */
+export function useFocusFollow(reading?: string) {
   const focused = useRef<string | undefined>(undefined);
   const place = useRef<Place | undefined>(undefined);
   useLayoutEffect(() => {
@@ -39,7 +38,7 @@ export function useFocusFollow() {
     if (document.activeElement === document.body || document.activeElement === null) {
       const same = itemElement(focused.current);
       if (same !== undefined) same.focus();
-      else if (place.current !== undefined) neighbour(place.current)?.focus();
+      else if (place.current !== undefined && focused.current !== reading) neighbour(place.current)?.focus();
     } else place.current = placeOf(document.activeElement) ?? place.current;
   });
   return {
