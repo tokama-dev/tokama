@@ -1509,9 +1509,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // A start that crashed after making the worktree: nothing has run in it yet, so it is reused.
       // One that stopped before its checkout is removed by the finder, and made again here.
       if (!created.ok && created.error.reason === "exists") {
-        const found = await findItemWorktree(git, repo, item.id, place);
+        // The finder may delete the half-made branch, so it runs inside the ledger as `make` does.
+        const found = await refLedger.around(repo.path, [branchRef(itemBranch(item.id))], () => findItemWorktree(git, repo, item.id, place));
         if (found.ok && found.value !== undefined) created = ok(found.value);
         else if (found.ok) created = await make();
+        else created = found;
       }
       if (!created.ok) return askRunFailure(item, `Cannot create the worktree: ${created.error.message}`);
       const { branch, folder, baseCommit } = created.value;

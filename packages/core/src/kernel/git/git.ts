@@ -1210,7 +1210,8 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     },
     async restoreTree(repo, current, wanted) {
       const readCurrent = ["read-tree", current];
-      const reset = ["read-tree", "--reset", "-u", wanted];
+      // No submodule recursion: with `submodule.recurse=true` git would try to reset a submodule that is not populated in the worktree.
+      const reset = ["read-tree", "--reset", "-u", "--no-recurse-submodules", wanted];
       const refused = refuseOption(readCurrent, current) ?? refuseOption(reset, wanted);
       if (refused !== undefined) return refused;
       const dir = await mkdtemp(join(tmpdir(), "tokama-restore-"));

@@ -159,6 +159,14 @@ describe("createWorktree", () => {
     expect(await plain(worktreePath(repo.path, created), "config", "--get", "remote.origin.pushurl")).not.toBe("");
   });
 
+  it("treats a registered worktree whose folder is gone as one with no checkout", SLOW, async () => {
+    const path = join(repo.path, ".tokama", "wt", shortItemId(ITEM_A));
+    await plain(repo.path, "worktree", "add", "-q", "--no-checkout", "-b", "tokama/0b9f12ab", path, "main");
+    rmSync(path, { recursive: true });
+    expect(await findItemWorktree(git, repo, ITEM_A)).toEqual({ ok: true, value: undefined });
+    expect(await plain(repo.path, "branch", "--list", "tokama/0b9f12ab")).toBe("");
+  });
+
   describe("a worktree folder that is a link", () => {
     let outside: string;
     beforeEach(() => {

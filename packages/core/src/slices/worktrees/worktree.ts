@@ -262,9 +262,17 @@ export async function findItemWorktree(git: Git, repo: WorktreeRepo, itemId: Ite
   for (const entry of listed.value) {
     if (entry.branch === `refs/heads/${branch}` && entry.head !== undefined && (await real(entry.path)) === target) {
       const found = { branch, folder, baseCommit: entry.head };
-      const indexed = await git.hasIndex(entry.path);
+      // A folder that is gone has no index either; git cannot run in it.
+      const standing = await lstat(entry.path).then(() => true, () => false);
+      const indexed = standing ? await git.hasIndex(entry.path) : ok(false);
       if (!indexed.ok) return fail("add", indexed.error);
       if (indexed.value) return ok(found);
+      // Only a branch that is still at (or behind) the base branch is removed: a commit of its own is somebody's work.
+      const unchanged = await git.isAncestor(repo.path, entry.head, `refs/heads/${repo.baseBranch}`);
+      if (!unchanged.ok) return fail("add", unchanged.error);
+      if (!unchanged.value) {
+        return err({ reason: "exists", message: `branch ${branch} has commits of its own and its worktree has no checkout, so nothing was removed. Check the branch, then remove the worktree by hand.` });
+      }
       const discarded = await discardWorktree(git, repo.path, found, { within: repo.path });
       return discarded.ok ? ok(undefined) : discarded;
     }
