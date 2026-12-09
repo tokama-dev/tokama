@@ -3,9 +3,9 @@
 // object folder without checking an object against its id, so a forged copy of a blob would reach
 // the files while the commit and the branch stay right. Tokama only reports it.
 import { createReadStream } from "node:fs";
-import { lstat, readFile, readlink } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { blobHasher, type Git } from "../../kernel/git/index.js";
+import { lstat, readFile, readlink, realpath } from "node:fs/promises";
+import { basename, join, sep } from "node:path";
+import { blobHasher, type CrlfConfig, type Git } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 
 const SYMLINK_MODE = "120000";
@@ -17,6 +17,28 @@ const SAMPLE = 20;
 /** The most files that are compared with a line-end conversion of their blob, and the largest such file. Each takes one git process. */
 const MIXED_FILES = 20;
 const MIXED_BYTES = 8 * 1024 * 1024;
+
+/**
+ * True when one of `files` (absolute) is one of `paths` (relative to the repo), or lies under one (a changed link on the way to it),
+ * also through links in either path. Names are compared in lower case, as a case-insensitive file system holds one file under both;
+ * a false match only removes an excuse.
+ */
+async function changesFile(repoPath: string, files: readonly (string | undefined)[], paths: readonly string[]): Promise<boolean> {
+  const real = async (path: string) => realpath(path).catch(() => path);
+  const wanted: string[] = [];
+  for (const file of files) if (file !== undefined) wanted.push(file.toLowerCase(), (await real(file)).toLowerCase());
+  if (wanted.length === 0) return false;
+  const roots = [repoPath, await real(repoPath)];
+  for (const path of paths) {
+    for (const root of roots) {
+      const full = join(root, path);
+      for (const changed of [full, await real(full)].map((name) => name.toLowerCase())) {
+        if (wanted.some((name) => name === changed || name.startsWith(changed + sep))) return true;
+      }
+    }
+  }
+  return false;
+}
 
 /** What the check found: files that hold other content than the merge's blob, and files it could not read. Each list is sorted. */
 export interface CheckoutCheck {
@@ -81,13 +103,16 @@ const withCrlf = (blob: Buffer): Buffer => Buffer.from(blob.toString("latin1").r
  *   hashed in Node (a forged copy does not hash to its id) and converted the same way;
  * - a file that skipped the Node hash and is byte-equal to its blob (git writes a blob with CRLF unchanged) is equal.
  * When most files differ in Node only because of a conversion, the files after the first few go to `git hash-object` unhashed.
- * `crlfByConfig` is what `Git.crlfFromConfig` said before the merge wrote the checkout (the config can include a tracked file the merge
- * rewrites); false, the default, gives no config excuse.
+ * `config` is what `Git.crlfFromConfig` said before the merge wrote the checkout (the config can include a tracked file the merge
+ * rewrites); the default gives no config excuse. With `null` (the read failed), or when the attributes file, a config file or an included
+ * file is one the merge changed (git then used other attributes at staging than at checkout), there is no line-end excuse at all.
  * A file that cannot be read is listed apart, not thrown: the merge is done when this runs.
  */
-export async function differingFiles(git: Git, repoPath: string, from: string, to: string, crlfByConfig = false): Promise<Result<CheckoutCheck, string>> {
+export async function differingFiles(git: Git, repoPath: string, from: string, to: string, config: CrlfConfig | null = { crlf: false, attributesFile: undefined, included: [] }): Promise<Result<CheckoutCheck, string>> {
   const listed = await git.diffTreeRaw(repoPath, from, to);
   if (!listed.ok) return err(listed.error.message);
+  const excuseAllowed = config !== null && !(await changesFile(repoPath, [config.attributesFile, ...config.included],listed.value.map((change) => change.path)));
+  const crlfByConfig = excuseAllowed && config.crlf;
   const differ: Entry[] = [];
   const unreadable: string[] = [];
   const kinds = listed.value.filter((change) => change.newBlob !== null && (FILE_MODES.has(change.newMode) || change.newMode === SYMLINK_MODE) && !/^0+$/.test(change.newBlob));
@@ -160,7 +185,7 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
       if (enabled.ok && !enabled.value) rest = rest.filter((entry) => entry.held !== "linkText");
     }
     if (rest.length === 0) return [];
-    attributesTrusted = !rest.some((entry) => basename(entry.path) === ".gitattributes");
+    attributesTrusted = excuseAllowed && !rest.some((entry) => basename(entry.path) === ".gitattributes");
     if (attributesTrusted) {
       const filtered = await git.filteredPaths(repoPath, rest.map((entry) => entry.path));
       const skip = new Set(filtered.ok ? filtered.value : []);

@@ -1,7 +1,7 @@
 import { constants, createReadStream } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, readlink, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { sha256Hex } from "../hash/index.js";
 import { systemClock, type Clock } from "../clock/index.js";
 import { hasCode } from "../errno/index.js";
@@ -148,6 +148,18 @@ const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FULL_ID_TREE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})\^\{tree\}$/;
 /** `<commit>^{tree}` answers and nested-repo lists kept per `createGit` instance. */
 const OBJECT_CACHE_SIZE = 256;
+
+/** What `Git.crlfFromConfig` reads: whether config writes CRLF for `text` paths, and where `core.attributesFile` points. */
+export interface CrlfConfig {
+  readonly crlf: boolean;
+  /** Absolute path git reads attributes from: `core.attributesFile`, or the default under HOME when it is not set. */
+  readonly attributesFile: string | undefined;
+  /** Absolute paths of the files the values came from and of the files an `include.path` or `includeIf.*.path` names. */
+  readonly included: readonly string[];
+}
+
+/** A prefix git accepts on a path in config: the file may be missing. */
+const OPTIONAL_PATH = ":(optional)";
 
 export type GitErrorReason =
   /** git did not start (not installed, bad cwd). */
@@ -498,11 +510,15 @@ export interface Git {
    */
   eolCrlfPaths(repo: string, paths: readonly string[], crlfByConfig: boolean): Promise<GitResult<string[]>>;
   /**
-   * `config -z --get-regexp ^core\.(autocrlf|eol)$`: whether config makes git write CRLF for a path with `text` set: `core.autocrlf`
-   * is true, or `core.eol` is `crlf` and `core.autocrlf` is not `input`. Values are compared whole, as git does. Config can include
-   * a tracked file that a merge rewrites, so read it before the merge writes the checkout, not after.
+   * `config -z --show-origin --get-regexp` for `core.(autocrlf|eol|attributesfile)`, `include.path` and `includeIf.*.path`: `crlf` says whether config makes git write CRLF for a path with
+   * `text` set: `core.autocrlf` is true, or `core.eol` is `crlf` and `core.autocrlf` is not `input`. Values are compared whole, as git does.
+   * `attributesFile` is the absolute path of `core.attributesFile` as git reads it (`~/` is `$HOME`; a relative path is taken against
+   * `repo`, as git does from the top of the checkout; a `:(optional)` prefix is dropped); when it is not set, `$HOME/.config/git/attributes`.
+   * `included` lists the files the values came from and the files an include names (resolved against the folder of the file that holds
+   * the include). A path that cannot be resolved here (`~user/`, `%(prefix)/`, `~/` with no `$HOME`) is an error. Config can include a tracked file that a merge
+   * rewrites, so read it before the merge writes the checkout, not after.
    */
-  crlfFromConfig(repo: string): Promise<GitResult<boolean>>;
+  crlfFromConfig(repo: string): Promise<GitResult<CrlfConfig>>;
   /** `config --type=bool --get core.symlinks`: false when git writes a link as a plain file (a file system without links). Unset is true. */
   symlinksEnabled(repo: string): Promise<GitResult<boolean>>;
   /**
@@ -1696,20 +1712,47 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       return ok(crlfByConfig ? [...byAttribute, ...byConfig] : byAttribute);
     },
     async crlfFromConfig(repo) {
-      const config = await git(repo, ["config", "-z", "--get-regexp", "^core\\.(autocrlf|eol)$"]);
-      // Exit 1: neither key is set anywhere.
+      const config = await git(repo, ["config", "-z", "--show-origin", "--get-regexp", "^(core\\.(autocrlf|eol|attributesfile)|include\\.path|includeif\\..*\\.path)$"]);
+      // Exit 1: no key is set anywhere.
       if (!config.ok && !(config.error.reason === "failed" && config.error.exitCode === 1)) return config;
-      // The last value wins, as in git. A key with no `=` is true and has no value after its name.
+      const unresolved = (message: string) => err({ reason: "failed" as const, args: ["config", "core.attributesFile"], exitCode: 0, message });
+      const home = process.env["HOME"];
+      /** A path value of config as git reads it, against `folder` when relative; undefined when it cannot be resolved here. */
+      const resolvePath = (value: string, folder: string): string | undefined => {
+        if (value === "~" || value.startsWith("~/")) return home === undefined || home === "" ? undefined : resolve(home, value.slice(2));
+        return value.startsWith("~") || value.startsWith("%(") ? undefined : resolve(folder, value);
+      };
+      // Records are `file:<origin>\0<key>\n<value>\0`; the last value wins, as in git. A key with no `=` is true and has no value after its name.
       const values = new Map<string, string>();
-      for (const field of config.ok ? config.value.split("\0") : []) {
+      const included: string[] = [];
+      const fields = config.ok ? config.value.split("\0") : [];
+      for (let at = 0; at + 1 < fields.length; at += 2) {
+        const origin = fields[at]!;
+        const field = fields[at + 1]!;
         const split = field.indexOf("\n");
-        if (field !== "") values.set(split < 0 ? field : field.slice(0, split), split < 0 ? "true" : field.slice(split + 1));
+        const key = split < 0 ? field : field.slice(0, split);
+        const value = split < 0 ? "true" : field.slice(split + 1);
+        // Every file a value comes from, and every file an include names, may be a tracked file that a merge rewrites.
+        const originFile = origin.startsWith("file:") ? resolve(repo, origin.slice("file:".length)) : undefined;
+        if (originFile !== undefined) included.push(originFile);
+        if (key === "include.path" || /^includeif\..*\.path$/.test(key)) {
+          const target = originFile === undefined || split < 0 ? undefined : resolvePath(value, dirname(originFile));
+          if (target === undefined) return unresolved(`${key} names a path that Tokama cannot resolve`);
+          included.push(target);
+        } else values.set(key, value);
       }
       // Values are compared whole, as git does: `"crlf "` is not `crlf` (git then leaves core.eol unset).
       const autocrlf = (values.get("core.autocrlf") ?? "").toLowerCase();
       // Only a plain true counts: an odd value leaves the file reported (git itself refuses most of them).
       const autocrlfTrue = autocrlf === "true" || autocrlf === "yes" || autocrlf === "on" || /^\+?0*[1-9]\d*$/.test(autocrlf);
-      return ok(autocrlf !== "input" && (autocrlfTrue || (values.get("core.eol") ?? "").toLowerCase() === "crlf"));
+      const crlf = autocrlf !== "input" && (autocrlfTrue || (values.get("core.eol") ?? "").toLowerCase() === "crlf");
+      const named = values.get("core.attributesfile");
+      if (named === undefined) {
+        // Unset: git reads $XDG_CONFIG_HOME/git/attributes. The git Tokama runs gets no XDG_CONFIG_HOME, so it reads the one under HOME.
+        return ok({ crlf, attributesFile: home === undefined || home === "" ? undefined : join(home, ".config", "git", "attributes"), included });
+      }
+      const attributesFile = resolvePath(named.startsWith(OPTIONAL_PATH) ? named.slice(OPTIONAL_PATH.length) : named, repo);
+      return attributesFile === undefined ? unresolved("core.attributesFile names a path that Tokama cannot resolve") : ok({ crlf, attributesFile, included });
     },
     async symlinksEnabled(repo) {
       const out = await git(repo, ["config", "--type=bool", "--get", "core.symlinks"]);

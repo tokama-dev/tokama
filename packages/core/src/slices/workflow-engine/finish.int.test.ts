@@ -804,6 +804,30 @@ describe("Merge: objects that do not match their ids", () => {
     expect(existsSync(wtPath(item))).toBe(false);
   });
 
+  describe("a blob with mixed line ends that git writes with CRLF by the attributes it reads at the merge", () => {
+    /** A done item that stored the mixed blob as it is, then attributes (a file outside the repo) that make git write it with all lines CRLF. */
+    async function mixedItem(): Promise<StoredItem> {
+      // The config names the file before the item starts (a later change is refused), and the file is not there yet.
+      await plain(repo.path, "config", "core.attributesFile", join(root, "attributes"));
+      const item = await doneItem({ "mixed.txt": "a\r\nb\nc\n" });
+      expect(await plain(repo.path, "cat-file", "-s", `${commitOf(item)}:mixed.txt`)).toBe("7");
+      writeFileSync(join(root, "attributes"), "* text eol=crlf\n");
+      return item;
+    }
+
+    it("excuses the file git wrote when the config read works", SLOW, async () => {
+      const done = await run(await mixedItem(), "merge");
+      expect(readFileSync(join(repo.path, "mixed.txt"), "latin1")).toBe("a\r\nb\r\nc\r\n");
+      expect(done.finish?.warning).toBeUndefined();
+    });
+
+    it("warns about the same file when the config read fails", SLOW, async () => {
+      const failing: Git = { ...git, crlfFromConfig: async () => ({ ok: false, error: { reason: "failed", args: ["config"], exitCode: 128, message: "no config" } }) };
+      const done = await run(await mixedItem(), "merge", { git: failing });
+      expect(done.finish?.warning).toMatch(/^Merged, but your checkout has other content than the merge in mixed\.txt\./);
+    });
+  });
+
   it("gives no warning when the checkout holds what the merge wrote", SLOW, async () => {
     const item = await doneItem();
     expect((await run(item, "merge")).finish?.warning).toBeUndefined();
