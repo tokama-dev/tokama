@@ -445,6 +445,21 @@ interface RawItem {
   readonly [field: string]: unknown;
 }
 
+/** About what an agent writes to its transcript each second. */
+const TRANSCRIPT_BYTES_PER_SECOND = 90;
+
+/**
+ * An ended attempt of an agent saved its transcript, in a size that follows its working time. A
+ * check run (nothing ran, nothing said) saved none; an attempt that sets its own fields keeps them.
+ */
+function withTranscript(attempt: RawAttempt): RawAttempt {
+  const ran = attempt["ran"] as { commands?: number; files?: number; questions?: number } | undefined;
+  const agentRan = attempt["said"] !== undefined || ran === undefined || (ran.commands ?? 0) + (ran.files ?? 0) + (ran.questions ?? 0) > 0;
+  if (attempt["transcriptSaved"] !== undefined || attempt["result"] === undefined || typeof attempt["durationMs"] !== "number") return attempt;
+  if (!agentRan) return { ...attempt, transcriptSaved: false };
+  return { ...attempt, transcriptSaved: true, transcriptBytes: Math.round((attempt["durationMs"] / 1000) * TRANSCRIPT_BYTES_PER_SECOND) };
+}
+
 /**
  * The item with attempt times as the engine derives them from the log: each attempt one after the
  * other from shortly after the item was created, a running attempt started a few minutes ago, and
@@ -467,8 +482,9 @@ function withTimes(item: RawItem, now: number, waits: Readonly<Record<number, nu
       // An attempt that has its own times keeps them: an item that went round a review loop ran its steps in turns.
       const timed = typeof attempt["startedAt"] === "number" ? attempt : { ...attempt, startedAt: at, endedAt: at + durationMs, durationMs };
       first ??= at;
+      const sized = withTranscript(timed);
       at += durationMs + 5_000;
-      return timed;
+      return sized;
     });
     const waitedMs = waits[index];
     if (waitedMs !== undefined) at += Math.round(waitedMs * scale);
@@ -1127,7 +1143,7 @@ function rawItems(now: number): RawItem[] {
         commits: [{ repoId: "orders-api", commit: "7c1d2e4a9b3f6a5f4e3d2c1b0a9f8e7d6c5b4a39", branch: "tokama/0000001c" }],
         at: ago(now, 185),
       },
-      change: { files: 5, added: 55, removed: 10, touches: [{ kind: "tests_added", files: 2 }], flags: [{ kind: "tests_skipped", count: 1, paths: ["src/drawer/finish-line.test.tsx"], more: 0 }] },
+      change: { files: 9, added: 44, removed: 5, touches: [{ kind: "tests_added", files: 2 }], flags: [{ kind: "tests_skipped", count: 1, paths: ["src/drawer/finish-line.test.tsx"], more: 0 }] },
       risk: { level: "high", reasons: ["flagged_reviewed"] },
       finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api" },
     },
@@ -2089,6 +2105,44 @@ export const finishedDiff = {
   moreFiles: 0,
   cut: false,
   worktree: { repoId: "orders-api", dir: ".tokama/wt/00000011", branch: "tokama/00000011", baseCommit: "a41c9e2b7d6c5f4e3d2c1b0a9f8e7d6c5b4a3921" },
+};
+
+/** The nine files of the whole-item sample's commit: more than the drawer's Diff file list shows at once, so it scrolls. */
+const WHOLE_ITEM_FILES = [
+  ["src/drawer/finish-line.tsx", "modified"],
+  ["src/drawer/state-mark.tsx", "added"],
+  ["src/drawer/state-mark.css", "added"],
+  ["src/drawer/result-card.tsx", "modified"],
+  ["src/drawer/write-up-button.tsx", "modified"],
+  ["src/drawer/write-up-button.test.tsx", "added"],
+  ["src/drawer/state-mark.test.tsx", "added"],
+  ["src/format/state.ts", "modified"],
+  ["src/format/state.test.ts", "modified"],
+] as const;
+
+/** What the whole-item sample committed. */
+export const wholeItemDiff = {
+  files: WHOLE_ITEM_FILES.map(([path, status]) => {
+    const added = status === "added" ? 6 : 4;
+    const removed = status === "added" ? 0 : 1;
+    return {
+      path,
+      status,
+      added,
+      removed,
+      binary: false,
+      cut: false,
+      hunks: [
+        {
+          header: status === "added" ? `@@ -0,0 +1,${added} @@` : "@@ -10,3 +10,6 @@",
+          lines: [...(removed > 0 ? ["-// before"] : []), ...Array.from({ length: added }, (_, n) => `+// line ${n + 1}`)],
+        },
+      ],
+    };
+  }),
+  moreFiles: 0,
+  cut: false,
+  worktree: { repoId: "orders-api", dir: ".tokama/wt/0000001c", branch: "tokama/0000001c", baseCommit: "5b7e1d3f9a2c4e6a8b0d2f4a6c8e0b2d4f6a8c10" },
 };
 
 /** What the failed driver upgrade left in its worktree. */

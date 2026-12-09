@@ -15,7 +15,7 @@
 // the item's files; nothing asks. One tree flows through: the checks pass on it, the reviewer sees
 // its diff, Finish commits it. For `checks pass`: remove ignored files, run setup again, stage,
 // record, then check.
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { Clock } from "../../kernel/clock/index.js";
@@ -94,7 +94,7 @@ import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, RemovedRepo, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
 import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitHashes, sharedGitSettings, summarizeChange } from "../integrity/index.js";
-import { countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, type ItemStore, type RecoveredItem } from "../items/index.js";
+import { attemptDir, countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, transcriptFields, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, itemTextSent, runsInCloud, scrubPromptText, type StepResults } from "../prompting/index.js";
 import { builtinWorkflowVersion, mayRunWithoutRepo, offersCommitByItself, withCommitByItself, withoutRepoContent } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
@@ -605,14 +605,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** An ended attempt records whether its transcript was saved and how large it is, so the Log tab can say so without reading it. */
   const withTranscript = (itemId: ItemId, event: ItemEventBody): ItemEventBody => {
     if (event.type !== "attempt_ended") return event;
-    let bytes: number | undefined;
-    try {
-      const stat = lstatSync(itemPath(itemId, `${attemptDir(event.stepId, event.attempt)}/transcript.txt`));
-      if (stat.isFile()) bytes = stat.size;
-    } catch {
-      // No such file: the attempt saved no transcript.
-    }
-    return { ...event, transcriptSaved: bytes !== undefined, ...(bytes !== undefined && { transcriptBytes: bytes }) };
+    return { ...event, ...transcriptFields(store.itemDir(itemId), event.stepId, event.attempt) };
   };
 
   /** An ended attempt of an item that reads several repos records how many files the agent opened in each; none is recorded when the list was not saved. */
@@ -894,7 +887,6 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
 
   // ---- files beside the log ---------------------------------------------------------------
 
-  const attemptDir = (stepId: StepId, attempt: number) => `attempts/${stepId}-${attempt}`;
   const itemPath = (itemId: ItemId, rel: string) => join(store.itemDir(itemId), ...rel.split("/"));
 
   /**

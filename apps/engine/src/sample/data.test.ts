@@ -1,6 +1,6 @@
 import { type ChangeSummary, type ItemRecord, parseItemRecord, risk } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ago, ITEM_IDS, sampleChangedItems, sampleHistory, sampleItems, sampleRepoMcp } from "./data.js";
+import { ago, ITEM_IDS, sampleChangedItems, sampleHistory, sampleItems, sampleRepoMcp, wholeItemDiff } from "./data.js";
 
 const MINUTE = 60_000;
 
@@ -135,6 +135,35 @@ describe("sample items", () => {
     const started = (step: typeof build, n: number) => step!.attempts![n]!.startedAt!;
     expect(started(build, 1)).toBeLessThan(started(review, 0));
     expect(started(review, 0)).toBeLessThan(started(build, 2));
+  });
+
+  it("seed a transcript size on the ended attempts of an agent, and none on check runs or running attempts", () => {
+    const parsed = parseItemRecord(sampleItems(BASE_NOW).find((item) => item.id === ITEM_IDS.wholeItem)!);
+    if (!parsed.ok) throw new Error("the whole-item sample is not valid");
+    const [plan, build, checks] = parsed.value.steps;
+    for (const attempt of [...plan!.attempts!, ...build!.attempts!]) {
+      expect(attempt.transcriptSaved).toBe(true);
+      expect(attempt.transcriptBytes).toBe(Math.round(((attempt.durationMs ?? 0) / 1000) * 90));
+      expect(attempt.transcriptBytes).toBeGreaterThan(0);
+    }
+    for (const attempt of checks!.attempts!) expect(attempt).toMatchObject({ transcriptSaved: false });
+    // Every ended attempt of every sample item says whether it saved a transcript; a running one has no end to say it.
+    for (const item of sampleItems(BASE_NOW)) {
+      const record = parseItemRecord(item);
+      if (!record.ok) throw new Error(`${item.id} is not valid`);
+      for (const attempt of record.value.steps.flatMap((step) => step.attempts ?? [])) {
+        if (attempt.result !== undefined && attempt.durationMs !== undefined) expect(attempt.transcriptSaved, `${item.id} attempt ${attempt.attempt}`).toBeDefined();
+        else expect(attempt.transcriptBytes).toBeUndefined();
+      }
+    }
+  });
+
+  it("seed nine changed files for the whole-item sample, as many as its card says", () => {
+    const whole = sampleItems(BASE_NOW).find((item) => item.id === ITEM_IDS.wholeItem)!;
+    expect(wholeItemDiff.files).toHaveLength(9);
+    expect((whole["change"] as ChangeSummary).files).toBe(wholeItemDiff.files.length);
+    expect((whole["change"] as ChangeSummary).added).toBe(wholeItemDiff.files.reduce((sum, file) => sum + file.added, 0));
+    expect((whole["change"] as ChangeSummary).removed).toBe(wholeItemDiff.files.reduce((sum, file) => sum + file.removed, 0));
   });
 
   it("keep their order and their offsets", () => {

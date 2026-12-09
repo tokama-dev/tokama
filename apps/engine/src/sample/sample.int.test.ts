@@ -606,6 +606,7 @@ describe("fake engine mode", () => {
     expect(await client.query({ type: "item_diff", itemId: ITEM_IDS.done })).toEqual({ ok: true, data: { kind: "none" } });
     // The dependency upgrade's two files are what its `deps` flag counts.
     expect(await client.query({ type: "item_diff", itemId: ITEM_IDS.dependencyUpgrade, flag: "deps" })).toMatchObject({ ok: true, data: { kind: "worktree", files: [{ path: "package.json" }, { path: "pnpm-lock.yaml" }] } });
+    expect(await client.query({ type: "item_diff", itemId: ITEM_IDS.wholeItem })).toMatchObject({ ok: true, data: { kind: "worktree", moreFiles: 0 } });
     expect(await client.query({ type: "item_diff", itemId: ITEM_IDS.dependencyUpgrade, flag: "ci" })).toMatchObject({ ok: true, data: { kind: "worktree", files: [] } });
     expect(await client.query({ type: "item_diff", itemId: ITEM_IDS.quickChange })).toMatchObject({ ok: false, error: { code: "invalid_state" } });
 

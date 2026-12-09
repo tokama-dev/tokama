@@ -124,3 +124,17 @@ flow("the whole status filter and its range picker stay visible next to the draw
   await fits();
   await screenshot("6-filter-720");
 });
+
+flow("the drawer's Diff tab caps its file list at a height and scrolls it when an item changed nine files", async ({ page, resize, screenshot }) => {
+  await resize(1200, 800);
+  await segment(page, "Done").click();
+  await page.locator(".range").selectOption("30d");
+  await openRow(page, "Keep the write-up button filled");
+  const panel = drawer(page);
+  await panel.getByRole("tab", { name: "Diff", exact: true }).click();
+  const files = panel.getByRole("list", { name: "Changed files" });
+  await expect.poll(() => files.locator(".dv-file").count(), { message: "the nine changed files" }).toBe(9);
+  // The list stops at its height and scrolls inside, so the diff under it stays in view.
+  await expect.poll(() => files.evaluate((el) => el.scrollHeight > el.clientHeight), { message: "the file list scrolls" }).toBe(true);
+  await screenshot("7-drawer-diff-files-capped");
+});
