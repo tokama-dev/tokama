@@ -9,7 +9,8 @@ import { dirname as dirnameOf, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../kernel/clock/index.js";
-import { createGit, type Git } from "../../kernel/git/index.js";
+import { createGit, MERGE_BASE_GIT_VERSION, type Git } from "../../kernel/git/index.js";
+import { gitAtLeast } from "../../kernel/git/testing/installed-git.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import { WorkflowRecordSchema, type FinishAction, type HostId, type ItemEventBody, type ItemId, type RepoId, type StepId, type StoredItem } from "../../kernel/schemas/index.js";
 import type { RemovedRepo, Repo } from "../config/index.js";
@@ -200,6 +201,21 @@ const lastEvents = (item: StoredItem, n: number) =>
     .slice(-n)
     .map((line) => JSON.parse(line) as { type: string });
 
+const OLDER_GIT_REFUSAL = "Your git is older than 2.40, which Tokama needs to check a merge of a main that moved on. Merge it yourself, or open a pull request.";
+
+/**
+ * Below git 2.40 Finish refuses to merge a base branch that moved on, before it reads an object. On such a
+ * git this checks that refusal and returns true, and the test ends there. A merge of a base that did not move
+ * is a fast-forward and works on every git.
+ */
+function refusedOnOlderGit(done: StoredItem): boolean {
+  if (gitAtLeast(MERGE_BASE_GIT_VERSION)) return false;
+  expect(done.finish?.failed?.detail).toBe(OLDER_GIT_REFUSAL);
+  expect(done.finish?.failed?.reason).toBeUndefined();
+  expect(done.finish?.merged).toBeUndefined();
+  return true;
+}
+
 describe("Merge", () => {
   it("fast-forwards the base branch to the item's commit, then removes the worktree and branch", SLOW, async () => {
     const item = await doneItem();
@@ -220,6 +236,7 @@ describe("Merge", () => {
     await plain(repo.path, "commit", "-q", "-am", "notes on main");
     const before = await plain(repo.path, "rev-parse", "main");
     const done = await run(item, "merge");
+    if (refusedOnOlderGit(done)) return expect(await plain(repo.path, "rev-parse", "main")).toBe(before);
     const merge = await plain(repo.path, "rev-parse", "main");
     expect(done.finish?.merged?.commit).toBe(merge);
     expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", merge)).split(" ").slice(1)).toEqual([before, commitOf(item)]);
@@ -234,7 +251,13 @@ describe("Merge", () => {
     const item = await doneItem(undefined, undefined, undefined, "Fix the typo in the greeting and add a test for it");
     writeFileSync(join(repo.path, "notes.txt"), "two\n");
     await plain(repo.path, "commit", "-q", "-am", "notes on main");
+    const main = await plain(repo.path, "rev-parse", "main");
     const done = await run(item, "merge");
+    if (refusedOnOlderGit(done)) {
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+      expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+      return expect(existsSync(wtPath(item))).toBe(true);
+    }
     expect(await plain(repo.path, "log", "-1", "--format=%s", done.finish!.merged!.commit)).toBe(`Merge ${item.worktrees[0]!.branch}: Fix the typo in the greeting and add a test for it`);
   });
 
@@ -268,8 +291,10 @@ describe("Merge", () => {
     await plain(repo.path, "commit", "-q", "-am", "conflicting greeting");
     const before = await plain(repo.path, "rev-parse", "main");
     const done = await run(item, "merge");
-    expect(done.finish?.failed?.detail).toMatch(/^The branch conflicts with main in greeting\.txt\./);
-    expect(done.finish?.failed?.reason).toBe("conflict");
+    if (!refusedOnOlderGit(done)) {
+      expect(done.finish?.failed?.detail).toMatch(/^The branch conflicts with main in greeting\.txt\./);
+      expect(done.finish?.failed?.reason).toBe("conflict");
+    }
     expect(await plain(repo.path, "rev-parse", "main")).toBe(before);
     expect(await plain(repo.path, "status", "--porcelain")).toBe("");
     expect(existsSync(join(repo.path, ".git", "MERGE_HEAD"))).toBe(false);
@@ -575,6 +600,7 @@ describe("Merge", () => {
     expect(finish.start(second.id, "merge").ok).toBe(true);
     await Promise.all([finish.settled(first.id), finish.settled(second.id)]);
     expect(store.get(first.id)?.finish?.merged?.commit).toBe(commitOf(first));
+    if (refusedOnOlderGit(store.get(second.id)!)) return expect(await plain(repo.path, "rev-parse", "main")).toBe(commitOf(first));
     const merge = store.get(second.id)!.finish!.merged!.commit;
     expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", merge)).split(" ").slice(1)).toEqual([commitOf(first), commitOf(second)]);
     expect(await plain(repo.path, "rev-parse", "main")).toBe(merge);
@@ -654,6 +680,9 @@ describe("Merge: objects that do not match their ids", () => {
     expect(await branchExists(item.worktrees[0]!.branch)).toBe(true);
   }
 
+  /** The first git version known to read a forged commit without a word: 2.39.5, 2.40.4, 2.43.7, 2.45.4, 2.47.3, 2.49.1 and 2.52.1 stop with "hash mismatch", 2.54.0 does not. 2.53 was not run. */
+  const FORGED_COMMIT_READ_GIT_VERSION = { major: 2, minor: 54 } as const;
+
   const TAMPERED = /^The objects behind the merge do not match their ids, so the merge may not be the one the two branches make\. Run git fsck in the repo to list them; Tokama does not repair them\. Nothing was merged\./;
 
   it("refuses the base branch's blob that holds the item's base content, and nothing moves or is deleted", SLOW, async () => {
@@ -667,6 +696,7 @@ describe("Merge: objects that do not match their ids", () => {
     expect(await plain(repo.path, "cat-file", "blob", `${control.value.tree}:src/auth.ts`)).toBe(AUTH_ITEM.trimEnd());
 
     const done = await run(item, "merge");
+    if (refusedOnOlderGit(done)) return expectUntouched(item, main);
     expect(done.finish?.failed?.detail).toMatch(TAMPERED);
     expect(done.finish?.failed?.detail).toContain(`blob ${mainBlob.slice(0, 7)} src/auth.ts`);
     expect(done.finish?.merged).toBeUndefined();
@@ -683,6 +713,7 @@ describe("Merge: objects that do not match their ids", () => {
     const mergedBlob = await plain(repo.path, "hash-object", file);
     forge(mergedBlob, AUTH_ITEM);
     const done = await run(item, "merge");
+    if (refusedOnOlderGit(done)) return expectUntouched(item, main);
     expect(done.finish?.failed?.detail).toMatch(TAMPERED);
     expect(done.finish?.merged).toBeUndefined();
     await expectUntouched(item, main);
@@ -699,7 +730,14 @@ describe("Merge: objects that do not match their ids", () => {
     await plain(repo.path, "commit", "-q", "-am", "notes on main");
     const itemBlob = await plain(repo.path, "rev-parse", `${commitOf(item)}:${long}`);
     forge(itemBlob, "base\n");
-    const detail = (await run(item, "merge")).finish?.failed?.detail ?? "";
+    const main = await plain(repo.path, "rev-parse", "main");
+    const done = await run(item, "merge");
+    if (refusedOnOlderGit(done)) {
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+      expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+      return expect(existsSync(wtPath(item))).toBe(true);
+    }
+    const detail = done.finish?.failed?.detail ?? "";
     expect(detail).toMatch(TAMPERED);
     expect(detail.length).toBeLessThanOrEqual(500);
   });
@@ -708,7 +746,8 @@ describe("Merge: objects that do not match their ids", () => {
     const { item, main } = await movedBase();
     const itemBlob = await plain(repo.path, "rev-parse", `${commitOf(item)}:src/auth.ts`);
     forge(itemBlob, AUTH_BASE);
-    expect((await run(item, "merge")).finish?.failed?.detail).toMatch(TAMPERED);
+    const done = await run(item, "merge");
+    if (!refusedOnOlderGit(done)) expect(done.finish?.failed?.detail).toMatch(TAMPERED);
     await expectUntouched(item, main);
   });
 
@@ -719,6 +758,12 @@ describe("Merge: objects that do not match their ids", () => {
     const real = await plain(repo.path, "cat-file", "commit", commit);
     forge(commit, real.replace(/\n\n[\s\S]*$/, "\n\nsomething else"), "commit");
     const done = await run(item, "merge");
+    // An older git checks the object's hash when Finish first reads the item's commit, so it refuses there: before the old-git refusal, and before any write.
+    if (!gitAtLeast(FORGED_COMMIT_READ_GIT_VERSION)) {
+      expect(done.finish?.failed?.detail).toMatch(/^Cannot read the item's commit \w{7}: error: hash mismatch/);
+      expect(done.finish?.merged).toBeUndefined();
+      return expectUntouched(item, main);
+    }
     expect(done.finish?.failed?.detail).toMatch(TAMPERED);
     expect(done.finish?.failed?.detail).toContain(`commit ${commit.slice(0, 7)} (new commit)`);
     await expectUntouched(item, main);
@@ -728,7 +773,8 @@ describe("Merge: objects that do not match their ids", () => {
     const { item, main } = await movedBase();
     const tree = await plain(repo.path, "rev-parse", `${main}:src`);
     forge(tree, "100644 auth.ts\0" + "0".repeat(20), "tree");
-    expect((await run(item, "merge")).finish?.failed?.detail).toMatch(TAMPERED);
+    const done = await run(item, "merge");
+    if (!refusedOnOlderGit(done)) expect(done.finish?.failed?.detail).toMatch(TAMPERED);
     await expectUntouched(item, main);
   });
 
@@ -779,6 +825,7 @@ describe("Merge: objects that do not match their ids", () => {
       const control = await git.mergeTree(repo.path, main, item_);
       const lands = control.ok && control.value.clean && !(await plain(repo.path, "cat-file", "blob", `${control.value.tree}:src/auth.ts`)).includes("verifySignature");
       const done = await run(item, "merge");
+      if (refusedOnOlderGit(done)) return expectUntouched(item, main);
       // With the trigger "base blob" git reads the forged copy in that merge (git 2.54 on the author's machine): then the Finish merge must refuse.
       if (lands) expect(done.finish?.failed?.detail).toMatch(TAMPERED);
       if (done.finish?.failed !== undefined) {
@@ -943,7 +990,8 @@ describe("Merge: objects that do not match their ids", () => {
     const recorded = item.worktrees[0]!;
     const worktree = { branch: recorded.branch, folder: recorded.dir, baseCommit: seed };
     const merged = await mergeItem(git, repo, worktree, { id: item.id, title: item.title, commit: commitOf(item) });
-    expect(merged).toMatchObject({ ok: false, error: { message: expect.stringMatching(/is not made on the commit the item started from.*Merge it yourself, or open a pull request\.$/) } });
+    const expected = gitAtLeast(MERGE_BASE_GIT_VERSION) ? expect.stringMatching(/is not made on the commit the item started from.*Merge it yourself, or open a pull request\.$/) : OLDER_GIT_REFUSAL;
+    expect(merged).toMatchObject({ ok: false, error: { message: expected } });
     await expectUntouched(item, main);
   });
 
@@ -993,6 +1041,7 @@ describe("Merge: objects that do not match their ids", () => {
     const real = await plain(repo.path, "cat-file", "commit", seed);
     forge(seed, real.replace(/^(tree [0-9a-f]+)\n/, `$1\nparent ${main}\n`).replace(/ \d+ ([+-]\d{4})/g, " 4102444800 $1"), "commit");
     const done = await run(item, "merge");
+    if (refusedOnOlderGit(done)) return expectUntouched(item, main);
     expect(done.finish?.failed).toBeUndefined();
     expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", "main")).split(" ").slice(1)).toEqual([main, commitOf(item)]);
     expect(readFileSync(join(repo.path, "src", "auth.ts"), "utf8")).toContain("verifySignature(token)");
@@ -1003,6 +1052,7 @@ describe("Merge: objects that do not match their ids", () => {
     const control = await git.mergeTree(repo.path, main, commitOf(item));
     if (!control.ok || !control.value.clean) throw new Error("expected a clean merge");
     const done = await run(item, "merge");
+    if (refusedOnOlderGit(done)) return expectUntouched(item, main);
     expect(done.finish?.failed).toBeUndefined();
     expect(await plain(repo.path, "rev-parse", "main^{tree}")).toBe(control.value.tree);
     expect((await plain(repo.path, "rev-list", "--parents", "-n", "1", "main")).split(" ").slice(1)).toEqual([main, commitOf(item)]);
@@ -1014,7 +1064,13 @@ describe("Merge: objects that do not match their ids", () => {
     const item = await doneItem();
     writeFileSync(join(repo.path, "greeting.txt"), "hi world\n");
     await plain(repo.path, "commit", "-q", "-am", "conflicting greeting");
+    const main = await plain(repo.path, "rev-parse", "main");
     const done = await run(item, "merge");
+    if (refusedOnOlderGit(done)) {
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+      expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+      return expect(existsSync(wtPath(item))).toBe(true);
+    }
     expect(done.finish?.failed).toMatchObject({ reason: "conflict", detail: expect.stringMatching(/^The branch conflicts with main in greeting\.txt\./) });
   });
 
@@ -1030,7 +1086,7 @@ describe("Merge: objects that do not match their ids", () => {
     it("refuses a merge that is not a fast-forward and says to merge it yourself; nothing moves", SLOW, async () => {
       const { item, main } = await movedBase();
       const done = await run(item, "merge", { git: olderGit() });
-      expect(done.finish?.failed?.detail).toBe("Your git is older than 2.40, which Tokama needs to check a merge of a main that moved on. Merge it yourself, or open a pull request.");
+      expect(done.finish?.failed?.detail).toBe(OLDER_GIT_REFUSAL);
       expect(done.finish?.failed?.reason).toBeUndefined();
       await expectUntouched(item, main);
     });

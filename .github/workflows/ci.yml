@@ -84,9 +84,9 @@ jobs:
             if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq '^(\.github/workflows/|\.github/actions/|pnpm-lock\.yaml$|apps/engine/|apps/desktop/(electron-builder\.yml$|package\.json$|build/|scripts/|packaging/|src/main/update/))'; then
               linux_package=true
             fi
-            # The older-git job (about 20 s) runs when the git wrapper, the workflows or the lockfile
-            # change. An empty list (failed query) runs it.
-            if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq '^(packages/core/src/kernel/git/|\.github/workflows/|pnpm-lock\.yaml$)'; then
+            # The older-git job (about 1 min of tests) runs when core, the vitest config, the workflows
+            # or the lockfile change. An empty list (failed query) runs it.
+            if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq '^(packages/core/|tooling/vitest\.config\.ts$|\.github/workflows/|pnpm-lock\.yaml$)'; then
               git_older=true
             fi
           elif [ "$EVENT" = schedule ]; then
@@ -310,11 +310,11 @@ jobs:
       - run: pnpm build
       - run: pnpm test:all
 
-  # The int tests of the git wrapper on git 2.39 (Debian bookworm), which the engine supports down
-  # to 2.38. The other jobs run a new git, so they never take the paths for git before 2.40 and
-  # 2.41 (no --merge-base, no --attr-source) or check that git before 2.54 has no config hooks.
-  # Not a required check. Nightly and manual runs, and pull requests that the plan job says touch the
-  # git wrapper.
+  # All int tests of core on git 2.39 (Debian bookworm), which the engine supports down to 2.38.
+  # The other jobs run a new git, so they never take the paths for git before 2.40 and 2.41 (no
+  # --merge-base, no --attr-source) or check that git before 2.54 has no config hooks. Tests that
+  # need a newer git assert the refusal an older git gives. Not a required check. Nightly and
+  # manual runs, and pull requests that the plan job says touch core.
   git-older:
     name: git 2.39 (ubuntu-latest)
     needs: plan
@@ -322,7 +322,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # node:22-bookworm (git 2.39.5), pinned by digest like the actions.
-    container: node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844
+    # --init: PID 1 of the container (`tail -f /dev/null`) never reaps zombies, so the process
+    # tests wait for pids that never leave.
+    container:
+      image: node:22-bookworm@sha256:452a97b71465cc1dfb61eddf8e5f3b6f156bab7de21f37d25d8a61eaccc24844
+      options: --init
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -330,4 +334,4 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - run: git --version
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run --config tooling/vitest.config.ts --project int packages/core/src/kernel/git
+      - run: pnpm exec vitest run --config tooling/vitest.config.ts --project int packages/core

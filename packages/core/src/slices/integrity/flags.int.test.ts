@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createGit, type DiffEntry, type Git } from "../../kernel/git/index.js";
+import { ATTR_SOURCE_GIT_VERSION, createGit, type DiffEntry, type Git } from "../../kernel/git/index.js";
+import { gitAtLeast } from "../../kernel/git/testing/installed-git.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import type { TreeDiff } from "../../kernel/schemas/index.js";
 import { filterByFlag, readChange, summarizeChange } from "./index.js";
@@ -197,7 +198,10 @@ describe("flags of a real change", () => {
     // The attributes of the base commit still rule: emptying the file in the change does not show the lines, but the change is flagged.
     write(join(repo, ".gitattributes"), "");
     const changed = await stagedTree();
-    expect(await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, changed)), changed)).toMatchObject({ flags: [{ kind: "git_attributes" }], linesScanned: false });
+    const after = await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, changed)), changed);
+    // Below git 2.41 there is no --attr-source: the emptied file in the worktree rules, so the lines are shown, scanned and flagged. More is flagged, never less.
+    if (gitAtLeast(ATTR_SOURCE_GIT_VERSION)) expect(after).toMatchObject({ flags: [{ kind: "git_attributes" }], linesScanned: false });
+    else expect(after.flags?.map((flag) => flag.kind)).toEqual(["checks_off", "git_attributes"]);
   });
 
   it("a .gitattributes the change adds does not hide the lines of the change: they are scanned and the file is flagged", SLOW, async () => {
@@ -206,6 +210,12 @@ describe("flags of a real change", () => {
     write(join(repo, "src/total.ts"), "// @ts-ignore\nexport const total = 2;\n");
     const tree = await stagedTree();
     const summary = await summarizeChange(git, repo, from, value(await git.diffFiles(repo, from, tree)), tree);
+    // Below git 2.41 there is no --attr-source: the added file hides the lines, and the change is still flagged git_attributes.
+    if (!gitAtLeast(ATTR_SOURCE_GIT_VERSION)) {
+      expect(summary.flags?.map((flag) => flag.kind)).toEqual(["git_attributes"]);
+      expect(summary.linesScanned).toBe(false);
+      return;
+    }
     expect(summary.flags?.map((flag) => flag.kind)).toEqual(["checks_off", "git_attributes"]);
     expect(summary.linesScanned).toBeUndefined();
     expect([summary.added, summary.removed]).toEqual([4, 1]);
