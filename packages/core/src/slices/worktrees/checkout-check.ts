@@ -60,14 +60,14 @@ interface Entry {
   held: Held;
 }
 
-async function hashOf(file: string, id: string, size: number): Promise<string> {
+async function hashOf(file: string | Buffer, id: string, size: number): Promise<string> {
   const hash = blobHasher(id, size);
   for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
   return hash.digest("hex");
 }
 
 /** What the content of `file` (a symlink: its target) holds against `id`, as `Held` says. Throws when the file cannot be read. */
-async function holds(file: string, mode: string, id: string, hash: boolean): Promise<Held> {
+async function holds(file: string | Buffer, mode: string, id: string, hash: boolean): Promise<Held> {
   const stat = await lstat(file).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
     throw error;
@@ -106,6 +106,9 @@ const withCrlf = (blob: Buffer): Buffer => Buffer.from(blob.toString("latin1").r
  * `config` is what `Git.crlfFromConfig` said before the merge wrote the checkout (the config can include a tracked file the merge
  * rewrites); the default gives no config excuse. With `null` (the read failed), or when the attributes file, a config file or an included
  * file is one the merge changed (git then used other attributes at staging than at checkout), there is no line-end excuse at all.
+ * - a path whose name is not UTF-8 (git lists its exact bytes) is opened by those bytes and hashed in Node only. It is equal when
+ *   that hash is its blob id; otherwise it is listed as unreadable, since the git steps above take names as text and cannot ask
+ *   about it (so a conversion of such a file is not excused, and a skip-worktree one is not left out).
  * A file that cannot be read is listed apart, not thrown: the merge is done when this runs.
  */
 export async function differingFiles(git: Git, repoPath: string, from: string, to: string, config: CrlfConfig | null = { crlf: false, attributesFile: undefined, included: [] }): Promise<Result<CheckoutCheck, string>> {
@@ -115,7 +118,20 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
   const crlfByConfig = excuseAllowed && config.crlf;
   const differ: Entry[] = [];
   const unreadable: string[] = [];
-  const kinds = listed.value.filter((change) => change.newBlob !== null && (FILE_MODES.has(change.newMode) || change.newMode === SYMLINK_MODE) && !/^0+$/.test(change.newBlob));
+  const wanted = listed.value.filter((change) => change.newBlob !== null && (FILE_MODES.has(change.newMode) || change.newMode === SYMLINK_MODE) && !/^0+$/.test(change.newBlob));
+  // Names that are not UTF-8 are compared by their bytes, apart from the rest.
+  const kinds = wanted.filter((change) => change.raw === undefined);
+  let rawAttributesDiffer = false;
+  for (const change of wanted.filter((candidate) => candidate.raw !== undefined)) {
+    try {
+      const held = await holds(Buffer.concat([Buffer.from(repoPath), Buffer.from("/"), change.raw!]), change.newMode, change.newBlob!, true);
+      if (held === "same") continue;
+    } catch {
+      // Listed below with the files that differ.
+    }
+    unreadable.push(change.path);
+    if (basename(change.path) === ".gitattributes") rawAttributesDiffer = true;
+  }
   // Paths that differ only in case, with the blob ids they must hold.
   const byCase = new Map<string, { path: string; id: string }[]>();
   for (const change of kinds) {
@@ -185,7 +201,7 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
       if (enabled.ok && !enabled.value) rest = rest.filter((entry) => entry.held !== "linkText");
     }
     if (rest.length === 0) return [];
-    attributesTrusted = excuseAllowed && !rest.some((entry) => basename(entry.path) === ".gitattributes");
+    attributesTrusted = excuseAllowed && !rawAttributesDiffer && !rest.some((entry) => basename(entry.path) === ".gitattributes");
     if (attributesTrusted) {
       const filtered = await git.filteredPaths(repoPath, rest.map((entry) => entry.path));
       const skip = new Set(filtered.ok ? filtered.value : []);
