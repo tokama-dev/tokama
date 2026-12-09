@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner, type ProcessRunner } from "../../kernel/process/index.js";
@@ -35,17 +35,21 @@ async function init(path: string): Promise<void> {
 /** The folder of the submodule in the outer repo. */
 const inSub = (...parts: string[]) => join(repo, "sm", ...parts);
 
-/** Every file under the real object folder of the outer repo. */
+/** A loose object or a pack file, relative to the object folder: not a lock or temp file that git's background maintenance leaves there for a moment. */
+const OBJECT_FILE = /^(?:[0-9a-f]{2}\/[0-9a-f]{38,}|pack\/pack-[0-9a-f]+\.(?:pack|idx))$/;
+
+/** Every object file (loose or in a pack) under the real object folder of the outer repo. */
 function objectFiles(): string[] {
   const found: string[] = [];
+  const root = join(repo, ".git", "objects");
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) walk(join(dir, entry.name));
       else found.push(join(dir, entry.name));
     }
   };
-  walk(join(repo, ".git", "objects"));
-  return found.sort();
+  walk(root);
+  return found.filter((file) => OBJECT_FILE.test(relative(root, file))).sort();
 }
 
 const state = async (): Promise<string> => {
