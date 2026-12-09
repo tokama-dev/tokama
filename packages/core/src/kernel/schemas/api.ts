@@ -650,8 +650,9 @@ export const CommandResultSchemas = {
   first_commit: z.strictObject({ commit: z.string().max(64), files: z.number().int().min(0) }),
   update_repo: z.strictObject({ repo: RepoSummarySchema }),
   remove_repo: z.null(),
-  add_connection: z.strictObject({ connection: ConnectionSchema }),
-  edit_connection: z.strictObject({ connection: ConnectionSchema }),
+  /** `warnings`: the connection is saved, and each line says what in it deserves a second look (a password in a URL stored as plain text); absent when there is none. */
+  add_connection: z.strictObject({ connection: ConnectionSchema, warnings: z.array(z.string().min(1).max(1000)).max(10).optional() }),
+  edit_connection: z.strictObject({ connection: ConnectionSchema, warnings: z.array(z.string().min(1).max(1000)).max(10).optional() }),
   remove_connection: z.null(),
   test_connection: TestConnectionResultSchema,
   set_connection_tools: z.strictObject({ connection: ConnectionSchema }),

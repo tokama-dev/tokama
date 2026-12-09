@@ -91,6 +91,7 @@ export {
   type ConnectionsError,
   type ConnectionsOptions,
   type ConnectionView,
+  type SavedConnection,
 } from "./slices/connections/index.js";
 export type { Connector, ConnectorAdapter, ConnectorTarget } from "./kernel/ports/index.js";
 export type { AgentCallRequest, AgentRuntime, AiCliAdapter, AiCliLaunch, AiCliModelList, LocalUsageMessage, LogMark, LogScanFn, RepoMcpChoice, RepoMcpListing, ToolLimits } from "./kernel/ports/index.js";

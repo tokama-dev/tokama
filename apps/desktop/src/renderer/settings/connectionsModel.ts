@@ -72,6 +72,13 @@ export const readOnlyTools = (tools: readonly ConnectionTool[]): string[] => too
 export interface ListingChange {
   readonly added: readonly string[];
   readonly gone: readonly string[];
+  /** What the engine said about the saved fields (a password in a URL kept as plain text); shown under the heading like the rest. */
+  readonly warnings?: readonly string[] | undefined;
+}
+
+/** The change with the engine's warnings added; the warnings alone make a change worth showing. */
+export function withWarnings(change: ListingChange | undefined, warnings: readonly string[] | undefined): ListingChange | undefined {
+  return warnings === undefined || warnings.length === 0 ? change : { added: change?.added ?? [], gone: change?.gone ?? [], warnings };
 }
 
 export function listingChange(before: readonly ConnectionTool[], after: readonly ConnectionTool[], gone: readonly string[]): ListingChange | undefined {

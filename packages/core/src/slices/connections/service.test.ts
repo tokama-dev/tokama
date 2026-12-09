@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -76,7 +76,8 @@ describe("addConnection", () => {
     const added = await addConnection(options, { id: "orders-db", ...stdio() });
     expect(added.ok).toBe(true);
     if (!added.ok) return;
-    expect(added.value.transport).toMatchObject({ kind: "stdio", command: "orders-mcp", env: { LOG_LEVEL: "info" }, secretEnv: [{ name: "API_KEY", hasSecret: true }] });
+    expect(added.value.warnings).toEqual([]);
+    expect(added.value.connection.transport).toMatchObject({ kind: "stdio", command: "orders-mcp", env: { LOG_LEVEL: "info" }, secretEnv: [{ name: "API_KEY", hasSecret: true }] });
     expect(file()).not.toContain(MARKER);
     expect(file()).toContain("secret_env:");
     expect(JSON.stringify(added.value)).not.toContain(MARKER);
@@ -87,7 +88,7 @@ describe("addConnection", () => {
 
   it("adds an http connection with a secret header", async () => {
     const added = await addConnection(options, { id: "app-insights", ...http() });
-    expect(added.ok && added.value.transport).toMatchObject({ kind: "http", secretHeaders: [{ name: "X-Api-Key", hasSecret: true }] });
+    expect(added.ok && added.value.connection.transport).toMatchObject({ kind: "http", secretHeaders: [{ name: "X-Api-Key", hasSecret: true }] });
     expect(await has("app-insights", "h-x-api-key")).toBe(true);
     expect(file()).not.toContain(MARKER);
   });
@@ -113,6 +114,10 @@ describe("addConnection", () => {
     ["a secret without a value", { id: "orders-db", secrets: {} }, "Give a value"],
     ["two secrets that share a key", { id: "orders-db", secretNames: ["API_KEY", "api_key"], secrets: { API_KEY: "a", api_key: "b" } }, "same key"],
     ["a plain variable that looks like a secret", { id: "orders-db", server: { transport: "stdio" as const, command: "x", args: [], env: { AUTH_TOKEN: "abc" } } }, "looks like a secret"],
+    ["PGPASSWORD as a plain variable", { id: "orders-db", server: { transport: "stdio" as const, command: "x", args: [], env: { PGPASSWORD: "abc" } } }, "looks like a secret"],
+    ["DATABASE_URL as a plain variable", { id: "orders-db", server: { transport: "stdio" as const, command: "x", args: [], env: { DATABASE_URL: "postgresql://db.local/orders" } } }, "looks like a secret"],
+    ["GITHUB_PAT as a plain variable", { id: "orders-db", server: { transport: "stdio" as const, command: "x", args: [], env: { GITHUB_PAT: "abc" } } }, "looks like a secret"],
+    ["a secret header that Tokama sets itself", { id: "orders-db", ...http({ secretNames: ["Content-Type"], secrets: { "Content-Type": "x" } }) }, "sets the header"],
     ["a URL with a password", { id: "orders-db", ...http({ server: { transport: "http", url: "https://u:p@mcp.example.com/" } }) }, "user name or password"],
     ["plain http to another computer", { id: "orders-db", ...http({ server: { transport: "http", url: "http://mcp.example.com/" } }) }, "https address"],
     ["a value for a name that is not listed", { id: "orders-db", secrets: { API_KEY: "a", OTHER: "b" } }, "not in the list"],
@@ -158,7 +163,55 @@ describe("the file", () => {
   });
 });
 
+describe("credentials in plain fields", () => {
+  const withValues = (args: string[], env: Record<string, string> = {}) => stdio({ server: { transport: "stdio", command: "orders-mcp", args, env }, secretNames: [], secrets: {} });
+
+  it("saves a connection whose argument holds a password in a URL, and warns about it", async () => {
+    const added = await addConnection(options, { id: "orders-db", ...withValues(["--dsn", "postgresql://app:example@db.local/orders"]) });
+    expect(added.ok).toBe(true);
+    expect(added.ok && added.value.warnings).toHaveLength(1);
+    expect(added.ok && added.value.warnings[0]).toMatch(/argument.*process list.*secret environment variable/);
+    expect(file()).toContain("postgresql://app:example@db.local/orders");
+  });
+
+  it("warns about a variable value too, once for two such values, and on edit", async () => {
+    const env = { UPSTREAM_ONE: "https://app:example@one.local/", UPSTREAM_TWO: "https://app:example@two.local/" };
+    const added = await addConnection(options, { id: "orders-db", ...withValues([], env) });
+    expect(added.ok && added.value.warnings).toHaveLength(1);
+    expect(added.ok && added.value.warnings[0]).toContain("environment variable");
+    const edited = await editConnection(options, "orders-db", withValues(["postgresql://app:example@db.local/orders"], env));
+    expect(edited.ok && edited.value.warnings).toHaveLength(2);
+  });
+
+  it("does not warn about a URL with no password, or text that only looks like one", async () => {
+    const added = await addConnection(options, { id: "orders-db", ...withValues(["postgresql://db.local/orders", "--note=a://b", "user:pass@host"], { PGSSLMODE: "require", LOG_AT: "https://db.local:5432/x@y" }) });
+    expect(added.ok && added.value.warnings).toEqual([]);
+  });
+});
+
 describe("editConnection", () => {
+  it("keeps the secret that an edit drops when the file cannot be written", async () => {
+    await addConnection(options, { id: "orders-db", ...stdio({ secretNames: ["API_KEY", "DB_PASSWORD"], secrets: { API_KEY: MARKER, DB_PASSWORD: "pw-1" } }) });
+    chmodSync(home, 0o500);
+    try {
+      const edited = await editConnection(options, "orders-db", stdio({ secretNames: ["API_KEY"], secrets: {} }));
+      expect(edited).toMatchObject({ ok: false, error: { code: "write_failed" } });
+    } finally {
+      chmodSync(home, 0o700);
+    }
+    expect(await has("orders-db", "e-db-password")).toBe(true);
+    expect(file()).toContain("DB_PASSWORD");
+  });
+
+  it("refuses a header name Tokama sets before it touches the secret store", async () => {
+    await addConnection(options, { id: "app-insights", ...http() });
+    const edited = await editConnection(options, "app-insights", http({ secretNames: ["Content-Type"], secrets: { "Content-Type": "x" } }));
+    expect(edited).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(await has("app-insights", "h-x-api-key")).toBe(true);
+    expect(await has("app-insights", "h-content-type")).toBe(false);
+    expect(file()).toContain("X-Api-Key");
+  });
+
   it("deletes the key of a secret that is dropped and rotates one that is given again", async () => {
     await addConnection(options, { id: "orders-db", ...stdio({ secretNames: ["API_KEY", "DB_PASSWORD"], secrets: { API_KEY: MARKER, DB_PASSWORD: "pw-1" } }) });
     const edited = await editConnection(options, "orders-db", stdio({ secretNames: ["API_KEY"], secrets: { API_KEY: "rotated" } }));
@@ -171,7 +224,7 @@ describe("editConnection", () => {
   it("keeps a stored secret when no new value is given", async () => {
     await addConnection(options, { id: "orders-db", ...stdio() });
     const edited = await editConnection(options, "orders-db", stdio({ name: "Orders", secrets: {} }));
-    expect(edited.ok && edited.value.name).toBe("Orders");
+    expect(edited.ok && edited.value.connection.name).toBe("Orders");
     const got = await secrets.get({ connectionId: "orders-db", key: "e-api-key" });
     expect(got.ok && got.value.reveal()).toBe(MARKER);
   });
@@ -195,9 +248,9 @@ describe("editConnection", () => {
     await testConnection({ ...options, connect: connector(() => tools("query", "describe")) }, "orders-db");
     await setConnectionTools(options, "orders-db", ["query"]);
     const renamed = await editConnection(options, "orders-db", stdio({ name: "Orders", secrets: {} }));
-    expect(renamed.ok && renamed.value.ticked).toEqual(["query"]);
+    expect(renamed.ok && renamed.value.connection.ticked).toEqual(["query"]);
     const moved = await editConnection(options, "orders-db", stdio({ server: { transport: "stdio", command: "other-mcp", args: [] }, secrets: {} }));
-    expect(moved.ok && [moved.value.tools, moved.value.ticked, moved.value.tested]).toEqual([[], [], undefined]);
+    expect(moved.ok && [moved.value.connection.tools, moved.value.connection.ticked, moved.value.connection.tested]).toEqual([[], [], undefined]);
   });
 
   it("keeps the listing and the ticks when the same server comes in another order, or with an empty list for an absent one", async () => {
@@ -207,9 +260,9 @@ describe("editConnection", () => {
     expect(tried.ok && tried.value.connection.tools.length).toBe(2);
     expect((await setConnectionTools(options, "orders-db", ["query"])).ok).toBe(true);
     const reordered = await editConnection(options, "orders-db", stdio({ server: server({ C_D: "2", A_B: "1" }), secretNames: ["DB_PASSWORD", "API_KEY"], secrets: {} }));
-    expect(reordered.ok && [reordered.value.tools.length, reordered.value.ticked]).toEqual([2, ["query"]]);
+    expect(reordered.ok && [reordered.value.connection.tools.length, reordered.value.connection.ticked]).toEqual([2, ["query"]]);
     const changed = await editConnection(options, "orders-db", stdio({ server: server({ C_D: "3", A_B: "1" }), secretNames: ["DB_PASSWORD", "API_KEY"], secrets: {} }));
-    expect(changed.ok && [changed.value.tools, changed.value.ticked]).toEqual([[], []]);
+    expect(changed.ok && [changed.value.connection.tools, changed.value.connection.ticked]).toEqual([[], []]);
   });
 
   it("needs a usable secret store only for a change that stores or deletes a secret", async () => {

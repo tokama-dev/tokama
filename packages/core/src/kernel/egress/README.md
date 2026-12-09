@@ -15,6 +15,8 @@ only headers are `Content-Type` and `Content-Encoding`, with no cookie, no auth 
   (with the `accepted` and `dropped` counts when the receiver gives them), or with `expect: "ok"`,
   for a request that stores nothing, `{ "ok": true }`.
 
+`sendDelete` (`request.ts`) ends an MCP session: `DELETE` with the caller's headers and no body, returns the status or `undefined`; it never fails the caller.
+
 `postJson` (`request.ts`) is the second function: it sends one JSON text to a server the person set up
 (an MCP server over HTTP) with the caller's own headers, secret ones included, and returns the status, the
 `content-type`, `mcp-session-id` and `www-authenticate` headers and the reply text. It has the same

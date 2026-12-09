@@ -15,7 +15,7 @@ import { Pill } from "../ui/Pill.js";
 import { Segmented } from "../ui/Segmented.js";
 import { StatusMark } from "../ui/status.js";
 import { ConnectionTools } from "./ConnectionTools.js";
-import { canSave, commandFields, connectionId, type FormFields, labelsOf, listingChange, type ListingChange, reachOf, secretNamesOf, secretNamesProblem, serverKey, stateOf, toolCount } from "./connectionsModel.js";
+import { canSave, commandFields, connectionId, type FormFields, labelsOf, listingChange, type ListingChange, reachOf, secretNamesOf, secretNamesProblem, serverKey, stateOf, toolCount, withWarnings } from "./connectionsModel.js";
 
 type Kind = "stdio" | "http";
 
@@ -188,6 +188,7 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
       onProblem(undefined);
       let current = connection;
       let saved = false;
+      let warnings: readonly string[] | undefined;
       try {
         if (fieldsDirty) {
           setBusy("save");
@@ -199,6 +200,7 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
               : await bridge.command({ type: "edit_connection", connectionId: connection.id, ...fields });
           if (!reply.ok) return onProblem(reply.error.message);
           current = reply.data.connection;
+          warnings = reply.data.warnings;
           saved = true;
         }
         let listing: ListingChange | undefined;
@@ -206,17 +208,17 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
           setBusy("test");
           const reply = await bridge.command({ type: "test_connection", connectionId: current.id });
           if (!reply.ok) {
-            if (saved) onDone(current);
+            if (saved) onDone(current, withWarnings(undefined, warnings));
             return onProblem(reply.error.message);
           }
           listing = listingChange(current.tools, reply.data.connection.tools, reply.data.gone);
           current = reply.data.connection;
           saved = true;
         }
-        if (current !== undefined && saved) onDone(current, listing);
+        if (current !== undefined && saved) onDone(current, withWarnings(listing, warnings));
       } catch (error) {
         // The record changed before the failure: the page must show it.
-        if (current !== undefined && saved) onDone(current);
+        if (current !== undefined && saved) onDone(current, withWarnings(undefined, warnings));
         throw error;
       }
     });
@@ -420,6 +422,11 @@ export function ConnectionForm({ bridge, connection, takenIds, change, workflowN
           {change.gone.map((tool) => (
             <p key={tool} className="cx-line">
               <StatusMark status="warning" /> {TEXT.gone(tool, goneSteps)}
+            </p>
+          ))}
+          {(change.warnings ?? []).map((warning) => (
+            <p key={warning} className="cx-line">
+              <StatusMark status="warning" /> {warning}
             </p>
           ))}
         </div>

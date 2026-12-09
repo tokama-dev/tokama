@@ -9,7 +9,7 @@ import type { ChildInput, ProcessRunner, RunResult } from "../../../kernel/proce
 import { err, ok, type Result } from "../../../kernel/result/index.js";
 import { type Secret, scrubSecrets } from "../../../kernel/secrets/index.js";
 import { cutText } from "../../../kernel/text/index.js";
-import { fault, MAX_MESSAGE_BYTES, parseMessage, plain } from "./protocol.js";
+import { fault, MAX_MESSAGE_BYTES, parseMessage, plain, waited } from "./protocol.js";
 import type { Rpc } from "./session.js";
 
 export interface StdioServer {
@@ -125,25 +125,25 @@ export async function withStdio<T>(server: StdioServer, options: StdioOptions, w
       stderr: { onLine: (line) => void (stderr = keepTail(`${stderr}\n${scrubSecrets(line, values)}`)) },
     });
     // The server is gone: whoever still waits for an answer gets the reason.
-    failAll(found ?? ended(result, server, { stderr, noise }, values, options.signal));
+    failAll(found ?? ended(result, server, { stderr, noise }, values, options.signal, options.timeoutMs));
     await worked;
     // A write to a server that is already gone says only that: the way it ended says more.
     if (outcome !== undefined && (outcome.ok || outcome.error !== CLOSED)) return outcome;
-    return err(found ?? ended(result, server, { stderr, noise }, values, options.signal));
+    return err(found ?? ended(result, server, { stderr, noise }, values, options.signal, options.timeoutMs));
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
 /** Why the server is not there to answer, as one plain sentence. */
-function ended(result: RunResult, server: StdioServer, said: { stderr: string; noise: string }, secrets: readonly Secret[], signal: AbortSignal): ConnectorError {
+function ended(result: RunResult, server: StdioServer, said: { stderr: string; noise: string }, secrets: readonly Secret[], signal: AbortSignal, timeoutMs: number): ConnectorError {
   if (result.kind === "not-started") {
     if (result.reason === "aborted") return fault("aborted", "The test was stopped.");
     return result.code === "ENOENT"
       ? fault("not_found", `The program '${plain(server.command, 100, [])}' was not found. Check the command, or install the program.`)
       : fault("not_found", `The program '${plain(server.command, 100, [])}' could not be started (${result.code ?? "unknown error"}).`);
   }
-  if (result.timedOut) return fault("timed_out", "The server did not answer in time (20 seconds).");
+  if (result.timedOut) return fault("timed_out", `The server did not answer in time (${waited(timeoutMs)}).`);
   if (signal.aborted) return fault("aborted", "The test was stopped.");
   const tail = plain(said.stderr, 300, secrets);
   const printed = plain(said.noise, 150, secrets);
