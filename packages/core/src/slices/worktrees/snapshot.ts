@@ -16,7 +16,7 @@ export type FileSnapshot = ReadonlyMap<string, FileState | null>;
 /**
  * The worktree's changed files now; `undefined` when git fails. Known limit: git does not enter
  * nested repos here, so work done only inside one (a changed pointer or a dirty file in it) is
- * not in the snapshot.
+ * not in the snapshot. `stageItem` fails the step on a change inside a submodule folder.
  */
 export async function worktreeSnapshot(git: Git, worktreePath: string): Promise<FileSnapshot | undefined> {
   const status = await git.status(worktreePath);

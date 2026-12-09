@@ -132,6 +132,7 @@ import { createFinisher, describeGitChanges, GIT_SETTINGS_FILE, scrubGitChanges,
 import { branchRef, createRefLedger, movedRefsText, type RefWatch } from "./moved-refs.js";
 import { attemptLimit, budgetAllowedMs, budgetUsedMs, CONTINUE_ID, ONE_MORE_ID, ONE_MORE_ROUND_ID, roundTripLimit, sameFailureTwice } from "./counters.js";
 import { readSetupFiles, SETUP_FILES_FILE } from "./setup-files.js";
+import { readSubmoduleFolders, SUBMODULE_FOLDERS_FILE, submoduleFoldersText } from "./submodule-folders.js";
 import { describeFindings, digestOf, protectedInTree, sharedEntries, steeringChanges, steeringEntries, type SteeringEntry } from "./protect.js";
 import { ASK_RULE, BUILDER_POINTS_RULE, EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, NO_CHANGE_RULE, NOTES_RULE, noteLinesFor, PLAN_NOTES_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE, REVIEWER_NOTES_RULE, WHOLE_RULE, type BlockKind, type ReadContext, findingsCoverage, planCoverage, saidOf, unmarkedEvidence } from "./headline.js";
 import { builderPointsBlock } from "./builder-points.js";
@@ -1255,7 +1256,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // The paths git's index flags hide from `add` at Start (a sparse checkout, say): staging keeps those as the base commit has them while no file is there.
     const flagged = await git.indexBits(worktree.path);
     if (!flagged.ok) return err(flagged.error.message);
-    writeItemFile(itemId, INDEX_BITS_FILE, `${JSON.stringify(flagged.value)}\n`);
+    writeItemFile(itemId, INDEX_BITS_FILE, `${JSON.stringify(flagged.value.paths)}\n`);
+    // What each submodule folder holds now (nothing is spawned when there is none): `stage` fails the step when a folder differs later, as no change inside it can be committed.
+    const folders = await git.submoduleStates(worktree.path, flagged.value.gitlinks);
+    if (!folders.ok) return err(folders.error.message);
+    writeItemFile(itemId, SUBMODULE_FOLDERS_FILE, submoduleFoldersText(folders.value));
     const hashes = await sharedGitHashes(git, repo.path);
     if (!hashes.ok) return err(hashes.error.message);
     const changed = steeringChanges(sharedEntries(before.entries), sharedEntries(steeringEntries(hashes.value, worktree.branch)));
@@ -1282,6 +1287,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   /** The files setup wrote at Start, by path; none when the item has no record of them. */
   const setupFilesOf = (itemId: ItemId): Promise<Map<string, SetupFile>> => readSetupFiles(itemPath(itemId, SETUP_FILES_FILE), (text) => deps.log?.(`item ${itemId}: ${text}`));
 
+  /** The items whose missing submodule record was logged: once each. */
+  const noFolderRecord = new Set<ItemId>();
+
   /**
    * `stageItem` with the paths that were flagged at Start and the files setup wrote; the item's own
    * record of them, never the worktree's.
@@ -1294,7 +1302,12 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!Array.isArray(flagged) || !flagged.every((path) => typeof path === "string")) {
       return err({ reason: "index-bits", message: "the item has no readable record of the index flags it started with, and a retry cannot make one: stop this item and start it again" });
     }
-    return stageItem(git, worktree.path, worktree.baseCommit, new Set(flagged as string[]), options.setupFiles === false ? undefined : await setupFilesOf(itemId));
+    const submodules = await readSubmoduleFolders(itemPath(itemId, SUBMODULE_FOLDERS_FILE));
+    if (submodules === undefined && !noFolderRecord.has(itemId)) {
+      noFolderRecord.add(itemId);
+      deps.log?.(`item ${itemId}: the record of its submodule folders cannot be read, so changes inside them are not checked`);
+    }
+    return stageItem(git, worktree.path, worktree.baseCommit, new Set(flagged as string[]), options.setupFiles === false ? undefined : await setupFilesOf(itemId), submodules);
   };
 
   /**

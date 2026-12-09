@@ -8,13 +8,13 @@
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { hasCode } from "../../kernel/errno/index.js";
-import type { Git } from "../../kernel/git/index.js";
+import type { Git, SubmoduleState } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import type { ItemWorktree } from "./worktree.js";
 
-export type CommitErrorReason = "nothing-to-commit" | "embedded-repo" | "index-bits" | "git";
+export type CommitErrorReason = "nothing-to-commit" | "embedded-repo" | "index-bits" | "submodule-changed" | "git";
 
 export interface CommitError {
   readonly reason: CommitErrorReason;
@@ -103,16 +103,40 @@ export async function stageItem(
   baseCommit: string,
   flaggedAtStart: ReadonlySet<string> = new Set(),
   setupFiles: ReadonlyMap<string, SetupFile> = new Map(),
+  submodules?: ReadonlyMap<string, string>,
 ): Promise<Result<string, CommitError>> {
   // `add -A` would record a new repo inside the worktree (git lists it as an untracked folder) as a
   // bare commit pointer, and every later `status` or `add` would enter it and run its own filter
-  // drivers. A nested repo already in the base commit (a submodule that setup filled) stays as it is.
+  // drivers. A nested repo already in the base commit (a submodule that setup filled) stays as it is,
+  // and so does a change inside its folder: it can never be in the commit, so the step fails instead.
   const staged = await git.stageTree(worktreePath, baseCommit, await absentPaths(worktreePath, flaggedAtStart));
   if (!staged.ok) return gitFailure(staged.error);
   if (staged.value.kind === "embedded") {
     return err({ reason: "embedded-repo", message: `the worktree has a new repo inside it (${staged.value.paths.join(", ")}): remove it or ignore it` });
   }
+  const changed = submoduleChange(staged.value.nested, submodules);
+  if (changed !== undefined) return err(changed);
   return withoutSetupFiles(git, worktreePath, baseCommit, staged.value.tree, setupFiles);
+}
+
+/**
+ * The first submodule folder whose state differs from `atStart` (path → state, recorded when the
+ * item started). Undefined when none does, or when there is no record: then nothing can be compared.
+ * Ignored files in a folder are not covered (see `Git.submoduleStates`).
+ */
+function submoduleChange(nested: readonly SubmoduleState[], atStart: ReadonlyMap<string, string> | undefined): CommitError | undefined {
+  if (atStart === undefined) return undefined;
+  for (const { path, state } of nested) {
+    const before = atStart.get(path);
+    if (before === undefined || before === state) continue;
+    const name = cutText(path, 200);
+    const message =
+      before === "empty"
+        ? `submodule ${name} was filled in after Start: put the command that fills it in the repo's setup command and start the item again`
+        : `files changed inside submodule ${name}: Tokama does not commit inside a submodule. Undo them, or make the change in that repo.`;
+    return { reason: "submodule-changed", message };
+  }
+  return undefined;
 }
 
 /** A file the repo's setup command wrote at Start: its mode and blob then (null blob: it removed the file). */
