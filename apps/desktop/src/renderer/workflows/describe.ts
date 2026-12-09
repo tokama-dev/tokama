@@ -155,6 +155,13 @@ export const CHANGES_CODE_NOTE = "changes code";
  */
 export const accessNote = (workflow: Pick<WorkflowView, "uses">): string => (workflow.uses.repos.picked === "edit" ? CHANGES_CODE_NOTE : READ_ONLY_NOTE);
 
+/** The tag of a workflow that may edit files and still commits nothing: its `finish:` lists neither commit nor pull-request. */
+export const COMMITS_NOTHING_NOTE = "commits nothing";
+
+/** Whether the workflow edits the picked repo but never commits: the files it writes stay in the item's worktree. */
+export const editsWithoutCommit = (workflow: Pick<WorkflowView, "uses" | "finish">): boolean =>
+  workflow.uses.repos.picked === "edit" && !workflow.finish.some((finish) => finish === "commit" || finish === "pull-request");
+
 export interface UseLine {
   readonly name: string;
   readonly detail: string;

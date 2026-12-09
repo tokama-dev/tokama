@@ -702,6 +702,8 @@ export const ItemRecordSchema = z.strictObject({
   workFolder: z.enum(["worktree", "scratch"]).default("worktree"),
   /** Only on an item that reads more than its own repo: the main repo first, then the read-only ones. */
   reads: z.array(ItemReadSchema).min(2).max(1 + MAX_READ_REPOS).optional(),
+  /** The item's workflow edits the repo but lists neither `commit` nor `pull-request` in `finish:`: nothing is committed or checked, and the files it wrote stay in the worktree. Absent otherwise. */
+  commitsNothing: z.literal(true).optional(),
   /** Started with "Commit by itself when the checks pass" on: the item commits without asking once the checks pass. Absent when off. */
   commitByItself: z.literal(true).optional(),
   privacy: PrivacySchema,

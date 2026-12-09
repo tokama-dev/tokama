@@ -966,9 +966,25 @@ describe("run loop: a workflow that reads its repo and commits nothing", () => {
     expect(await plain(repo.path, "branch", "--list", item(id).worktrees[0]!.branch)).not.toBe("");
   });
 
-  it("a workflow that may edit still commits, whatever its finish words", SLOW, async () => {
+  it("a workflow that may edit but lists no commit does not commit: its file stays in the worktree and the item says so", SLOW, async () => {
+    const before = await mainTip();
     const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "build" }], { finish: ["findings"] }));
-    expect(item(id).outcome?.commits).toHaveLength(1);
+    expect(item(id).outcome?.commits).toBeUndefined();
+    expect(item(id).outcome).toMatchObject({ kind: "done", detail: "Findings delivered. 1 file changed in the worktree; this workflow commits nothing." });
+    expect(await mainTip()).toBe(before);
+  });
+
+  it("an agent that commits by itself in such a workflow stops the item; the worktree and the branch stay", SLOW, async () => {
+    const commits: Behavior = async function* ({ request }) {
+      writeFileSync(join(request.cwd, "notes.txt"), "committed by the agent\n");
+      await plain(request.cwd, "add", "-A");
+      await plain(request.cwd, "commit", "-q", "-m", "agent commit");
+      yield* says("Done.\nHEADLINE: Committed.")({ request, signal: new AbortController().signal });
+    };
+    const id = await start(engine(fakeRuntime([commits])), workflow([{ id: "build" }], { finish: ["document"] }));
+    expect(item(id).state).toBe("failed");
+    expect(item(id).outcome?.detail).toContain("moved off its base commit");
+    expect(existsSync(worktreeDir(id))).toBe(true);
   });
 
   it("the prompt carries the headline rule", SLOW, async () => {

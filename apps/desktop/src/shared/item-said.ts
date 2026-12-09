@@ -89,7 +89,7 @@ export const FINDINGS_STOPPED = "Stopped at the findings.";
 /** How a findings item ended: its findings were delivered (Done, or by itself), or the engineer stopped at them. Undefined for any other item. */
 export function findingsEndOf(item: Pick<ItemRecord, "state" | "outcome">): "delivered" | "stopped" | undefined {
   if (item.state === "stopped" && item.outcome?.detail === FINDINGS_STOPPED) return "stopped";
-  return item.state === "done" && item.outcome?.kind === "done" && item.outcome.detail === FINDINGS_DELIVERED ? "delivered" : undefined;
+  return item.state === "done" && item.outcome?.kind === "done" && item.outcome.detail?.startsWith(FINDINGS_DELIVERED) === true ? "delivered" : undefined;
 }
 
 const nextOf = (item: Pick<ItemRecord, "steps">): string | undefined => saidOf(item)?.said.findings?.next;

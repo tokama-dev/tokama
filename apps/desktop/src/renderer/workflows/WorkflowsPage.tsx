@@ -8,7 +8,7 @@ import type { ConnectionState, TokamaBridge } from "../../shared/bridge.js";
 import { WorkflowIcon } from "../shell/WorkflowIcon.js";
 import type { AgentTarget } from "../settings/describe.js";
 import { clock } from "../format/time.js";
-import { accessNote, budgetText, FINISH, READ_ONLY_NOTE, placeOf, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
+import { accessNote, budgetText, COMMITS_NOTHING_NOTE, editsWithoutCommit, FINISH, READ_ONLY_NOTE, placeOf, startSentence, statusOf, stepFacts, titleOf, usesOf } from "./describe.js";
 import { FlowDiagram } from "./FlowDiagram.js";
 import { StepsTable } from "./StepsTable.js";
 import { keyId, useReload, useWorkflowDetail, useWorkflowList } from "./useWorkflows.js";
@@ -35,6 +35,7 @@ const TEXT = {
   showInFolder: "Show in folder",
   checked: "checked",
   readOnlyHelp: "Read-only: commits nothing. Its agents have no edit tool. They can still run commands; files a command writes are thrown away after the step and listed on the item.",
+  commitsNothingHelp: "Edits files, commits nothing: changed files stay in the worktree.",
   noFile: "There is no file on this machine to open.",
   tooLarge: "The file is too large to show here; open it in your editor.",
   file: "File",
@@ -190,6 +191,11 @@ function Detail({ bridge, detail, agents, connections, onOpenAgent }: DetailProp
           {note !== undefined && (
             <span className="tp-quiet" title={note === READ_ONLY_NOTE ? TEXT.readOnlyHelp : undefined}>
               {note}
+            </span>
+          )}
+          {workflow !== null && editsWithoutCommit(workflow) && (
+            <span className="tp-quiet" title={TEXT.commitsNothingHelp}>
+              {COMMITS_NOTHING_NOTE}
             </span>
           )}
           {workflow?.budget !== undefined && (

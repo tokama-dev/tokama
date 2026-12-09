@@ -136,6 +136,8 @@ describe("findings of an item that was asked a follow-up", () => {
     expect(findingsEndOf(stopped)).toBe("stopped");
     expect(findingsEndOf(delivered)).toBe("delivered");
     expect(findingsEndOf({ state: "done", outcome: { kind: "done", detail: "Committed abc." } })).toBeUndefined();
+    // Files the agent wrote stay in the worktree: the findings were still delivered.
+    expect(findingsEndOf({ state: "done", outcome: { kind: "done", detail: "Findings delivered. 2 files changed in the worktree; this workflow commits nothing." } })).toBe("delivered");
     expect(findingsDeliveredLine({ ...delivered, outcome: { kind: "done" as const, detail: "Nothing changed: the output is the result." } })).toBeUndefined();
   });
 });

@@ -151,6 +151,14 @@ describe("the measured rows of a commit approval", () => {
     expect(measuredRows(draft, { stepIndex: 0, laterChecks: "repo" }, setupWith(["pnpm test"]))[0]).toMatchObject({ text: "Checks run in a later step" });
   });
 
+  it("a workflow that commits nothing has no Checks row on its approval, and its Changed row says so", () => {
+    const draft = record([], { commitsNothing: true, steps: [{ name: "Write", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] }] } as unknown as Partial<ItemRecord>);
+    const rows = measuredRows(draft, { stepIndex: 0 }, setupWith(["pnpm test"]));
+    expect(rows.map((row) => row.key)).not.toContain("checked");
+    expect(rows.find((row) => row.key === "changed")?.text).toContain("this workflow commits nothing");
+    expect(rows.find((row) => row.key === "changed")?.text).not.toContain("nothing committed yet");
+  });
+
   it("follows the live setup for a later step that takes the repo's checks: none now, then added after the record was made", () => {
     const draft = record([], { steps: [{ name: "Draft", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] }, { name: "Final", doneWhen: "agent finishes", attempts: [] }] } as unknown as Partial<ItemRecord>);
     const decision = { stepIndex: 0, laterChecks: "repo" } as const;

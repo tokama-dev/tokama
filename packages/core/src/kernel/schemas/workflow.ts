@@ -142,12 +142,12 @@ export function connectionDerivedSteps(steps: readonly Pick<WorkflowStepDef, "id
 
 /**
  * The step that runs the repo's checks before the commit: the last step that is not a reviewer step,
- * in a workflow that is not read-only. Finish commits in every such workflow, whatever `finish:` lists,
- * so a tree that no attempt of this step checked is never committed. Reviewers never edit, so they come
- * after it and read the checked tree.
+ * in a workflow that commits (`finishCommits`) and is not read-only. A workflow that finishes with
+ * `findings`, `document` or `outside-changes` commits nothing, so nothing is checked for a commit.
+ * Reviewers never edit, so they come after it and read the checked tree.
  */
-export function checksBeforeCommitStep(workflow: Pick<WorkflowRecord, "steps" | "uses">): WorkflowStepDef | undefined {
-  if (workflow.uses.repos.picked === "read") return undefined;
+export function checksBeforeCommitStep(workflow: Pick<WorkflowRecord, "steps" | "uses" | "finish">): WorkflowStepDef | undefined {
+  if (workflow.uses.repos.picked === "read" || !finishCommits(workflow)) return undefined;
   return workflow.steps.findLast((step) => step.doneWhen !== "reviewer approves");
 }
 
@@ -171,7 +171,7 @@ export const finishCommits = (workflow: Pick<WorkflowRecord, "finish">): boolean
  * step or lists commands of its own (the step before the commit counts when a `checks pass` step before
  * it lists some), `repo` when the step before the commit takes the repo's.
  */
-export function laterChecks(workflow: Pick<WorkflowRecord, "steps" | "uses">, stepId: StepId): "listed" | "repo" | undefined {
+export function laterChecks(workflow: Pick<WorkflowRecord, "steps" | "uses" | "finish">, stepId: StepId): "listed" | "repo" | undefined {
   const at = workflow.steps.findIndex((step) => step.id === stepId);
   if (at < 0) return undefined;
   const later = workflow.steps.slice(at + 1);

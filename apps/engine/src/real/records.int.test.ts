@@ -425,6 +425,28 @@ describe("toItemRecord", () => {
     expect(parseItemRecord(record).ok).toBe(true);
   });
 
+  describe("commitsNothing", () => {
+    it("is set for a workflow that edits and lists neither commit nor pull-request, and for no other", () => {
+      for (const finish of [["findings"], ["document"], ["outside-changes"]]) {
+        const record = toItemRecord(created({ finish }))!;
+        expect(record.commitsNothing).toBe(true);
+        expect(parseItemRecord(record).ok).toBe(true);
+      }
+      for (const finish of [["commit"], ["pull-request"], ["findings", "commit"]]) expect(toItemRecord(created({ finish }))!).not.toHaveProperty("commitsNothing");
+      expect(toItemRecord(created({ ask: true }))!).not.toHaveProperty("commitsNothing");
+    });
+
+    it("sends no laterChecks on the approval of a workflow that commits nothing", () => {
+      const item = append(created({ doneWhens: ["you approve", "agent finishes"], finish: ["document"] }), [
+        { type: "step_started", stepId: FIX },
+        { type: "attempt_started", stepId: FIX, attempt: 1 },
+        { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed" },
+        { type: "decision_opened", decisionId: DECISION, kind: "plan_approval", stepId: FIX, choices: [{ id: "approve", label: "Approve" }], tree: "a".repeat(40), change: { files: 1 } },
+      ]);
+      expect(toItemRecord(item)!.decision).not.toHaveProperty("laterChecks");
+    });
+  });
+
   describe("laterChecks on the approval of a step you approve", () => {
     const approval = (shape: Shape) =>
       append(created(shape), [

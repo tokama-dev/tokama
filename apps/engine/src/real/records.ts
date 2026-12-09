@@ -224,6 +224,7 @@ export function toItemRecord(item: StoredItem): ItemRecord | undefined {
     repoIds: item.repoIds,
     workFolder: item.workFolder === "scratch" ? ("scratch" as const) : ("worktree" as const),
     ...(reads !== undefined && { reads }),
+    ...(workflow !== undefined && workflow.uses.repos.picked === "edit" && !finishCommits(workflow) && { commitsNothing: true as const }),
     ...(item.commitByItself === true && { commitByItself: true as const }),
     // An unreadable snapshot tells nothing about what may leave the machine: say it may.
     privacy: workflow ? privacyOf(workflow.steps) : "local_and_cloud",

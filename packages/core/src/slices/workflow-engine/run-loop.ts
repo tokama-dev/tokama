@@ -2533,6 +2533,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       ? `${agent} finished step ${step.name}. ${next === undefined ? "The item ends" : `${next.name} starts`} after you approve.`
       : commits
       ? `${agent} changed ${changed} in a worktree of ${ctx.repo!.id}.${checkNote} Nothing is committed until you approve. Request changes sends your note${failedChecks > 0 && handsOver ? " and the failed check's output" : ""} to ${agent} for another run.`
+      : next === undefined && !finishCommits(ctx.workflow)
+      ? `${agent} finished step ${step.name} and changed ${changed}. This workflow commits nothing: the files stay in the worktree until you discard it. Approve ends the item. Request changes sends your note to ${agent} for another run.`
       : `${agent} finished step ${step.name} and changed ${changed}. Approve to go on. Request changes sends your note to ${agent} for another run.`;
     // The agent's "no change needed" counts only when it was asked for, the tree equals the base
     // tree and a step follows; otherwise the line is ignored and the usual question comes.
@@ -2771,7 +2773,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (!tip.ok || tip.value !== worktree.baseCommit) return { kind: "end", outcome: "failed", detail: `Stopped: the item branch ${worktree.branch} moved off its base commit.` };
     if (files.value.length > 0) {
       const count = files.value.length;
-      append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`${count} ${count === 1 ? "file" : "files"} changed in the worktree; this workflow commits nothing.`) }]);
+      const said = ctx.workflow.finish.includes("findings") ? FINDINGS_DELIVERED : "Finished: the output is the result.";
+      append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`${said} ${count} ${count === 1 ? "file" : "files"} changed in the worktree; this workflow commits nothing.`) }]);
       return WAIT;
     }
     // The worktree is removed only while the tree is still the base: nothing is lost.
@@ -2816,7 +2819,8 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     const gate = await intact(ctx, worktree, { branchMayMove: true });
     if (gate !== undefined) return gate;
     const fail = (text: string) => askRunFailure(item, text);
-    if (readsOnly(ctx.workflow)) return finishWithoutCommit(ctx, worktree, fail);
+    // `finish:` says what the item delivers: only a workflow that lists commit or pull-request commits.
+    if (readsOnly(ctx.workflow) || !finishCommits(ctx.workflow)) return finishWithoutCommit(ctx, worktree, fail);
 
     // The tree to commit: the one you approved, when no attempt ran after you were asked (even the
     // base tree, when the step changed nothing); else the last one the checks passed on or a
@@ -3188,9 +3192,9 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
         for (const read of reads) if (deps.repo(read.repoId) === undefined) return failure("read_repo_unknown", `No repo ${read.repoId}.`);
       }
       if (input.commitByItself === true && !offersCommitByItself(input.workflow)) return failure("invalid_request", `${input.workflow.name} has no commit question to skip: its last step does not wait for you.`);
-      // Every workflow that is not read-only commits in finish(), so it needs git to know the author: better to hear it now than after an approval.
+      // Every workflow that commits (not read-only, `commit` or `pull-request` in `finish:`) needs git to know the author: better to hear it now than after an approval.
       // This reads the repo's own folder; a setting that only holds in the item's worktree or branch is caught by the commit_failure question instead.
-      if (!readsOnly(input.workflow)) {
+      if (!readsOnly(input.workflow) && finishCommits(input.workflow)) {
         const who = await git.identity(repo.path);
         if (!who.ok && isIdentityMessage(who.error.message)) return failure("invalid_request", `${IDENTITY_UNKNOWN}, so ${input.workflow.name} could not commit. Run ${IDENTITY_FIX}, then start it again.`);
       }

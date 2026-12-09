@@ -23,9 +23,18 @@ describe("checksBeforeCommitStep", () => {
     expect(checksBeforeCommitStep(flow("edit", ["r", "reviewer approves"]))).toBeUndefined();
   });
 
-  it("follows finish(), which commits whatever finish: lists", () => {
+  it("follows finish(): there is one only where finish: lists commit or pull-request", () => {
     const steps = flow("edit", ["a", "agent finishes"]);
-    for (const finish of [["findings"], ["document"], ["pull-request"]] as const) expect(checksBeforeCommitStep(withFinish(steps, [...finish]))?.id).toBe("a");
+    for (const finish of [["commit"], ["pull-request"], ["findings", "commit"]] as const) expect(checksBeforeCommitStep(withFinish(steps, [...finish]))?.id).toBe("a");
+    for (const finish of [["findings"], ["document"], ["outside-changes"], ["findings", "document"]] as const) expect(checksBeforeCommitStep(withFinish(steps, [...finish]))).toBeUndefined();
+  });
+
+  it("laterChecks is undefined for a workflow that commits nothing, however many steps and checks it has", () => {
+    for (const finish of ["findings", "document", "outside-changes"]) {
+      const wf = withFinish(flow("edit", ["a", "you approve"], ["b", "agent finishes"], ["r", "reviewer approves"]), [finish]);
+      expect(laterChecks(wf, "a" as StepId)).toBeUndefined();
+      expect(laterChecks(wf, "b" as StepId)).toBeUndefined();
+    }
   });
 });
 
