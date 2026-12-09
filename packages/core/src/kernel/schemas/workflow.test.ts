@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectionId, StepId } from "./ids.js";
-import { checksBeforeCommitStep, connectionDerivedSteps, finishCommits, laterChecks, ownChecksBefore, type WorkflowRecord } from "./workflow.js";
+import { checksBefore, checksBeforeCommitStep, connectionDerivedSteps, finishCommits, laterChecks, type WorkflowRecord } from "./workflow.js";
 
 type Shape = Pick<WorkflowRecord, "steps" | "uses" | "finish">;
 const withFinish = (workflow: Shape, finish: string[]) => ({ ...workflow, finish }) as Shape;
@@ -29,12 +29,19 @@ describe("checksBeforeCommitStep", () => {
   });
 });
 
-describe("ownChecksBefore and finishCommits", () => {
-  it("gives the commands of the last checks step before the step, when it lists its own", () => {
+describe("checksBefore and finishCommits", () => {
+  const repo = ["make lint", "make test"];
+  it("gives the commands of every checks step before the step, each once: a step's own list or the repo's", () => {
+    const wf = flow("edit", ["build", "checks pass", { commands: ["make test"] }], ["lint", "checks pass", { from: "repo" }], ["polish", "agent finishes"]);
+    expect(checksBefore(wf, "polish" as StepId, repo)).toEqual(["make test", "make lint"]);
+    const reverse = flow("edit", ["lint", "checks pass", { from: "repo" }], ["build", "checks pass", { commands: ["make other"] }], ["polish", "agent finishes"]);
+    expect(checksBefore(reverse, "polish" as StepId, repo)).toEqual(["make lint", "make test", "make other"]);
+  });
+
+  it("is undefined when no checks step comes before the step", () => {
     const wf = flow("edit", ["build", "checks pass", { commands: ["make test"] }], ["polish", "agent finishes"]);
-    expect(ownChecksBefore(wf, "polish" as StepId)).toEqual(["make test"]);
-    expect(ownChecksBefore(wf, "build" as StepId)).toBeUndefined();
-    expect(ownChecksBefore(flow("edit", ["build", "checks pass", { from: "repo" }], ["polish", "agent finishes"]), "polish" as StepId)).toBeUndefined();
+    expect(checksBefore(wf, "build" as StepId, repo)).toBeUndefined();
+    expect(checksBefore(flow("edit", ["polish", "agent finishes"]), "polish" as StepId, repo)).toBeUndefined();
   });
 
   it("commits for commit and pull-request", () => {

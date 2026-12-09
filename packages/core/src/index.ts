@@ -307,7 +307,7 @@ export {
   checksBeforeCommitStep,
   finishCommits,
   laterChecks,
-  ownChecksBefore,
+  checksBefore,
   type AddRepoResult,
   type UpdateRepoResult,
   type AgentCallOutcome,

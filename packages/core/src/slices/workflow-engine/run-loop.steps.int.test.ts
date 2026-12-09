@@ -997,6 +997,20 @@ describe("run loop: the step before the commit runs the repo's checks, whatever 
     expect(item(id).outcome).toBeUndefined();
   });
 
+  it("two checks steps, own commands and the repo's in either order: the last step runs both sets, so a change that breaks either is not committed", SLOW, async () => {
+    setRepo({ ...repo, checks: ["test -f app.txt"] });
+    const lint: StepInput = { id: "lint", doneWhen: "checks pass", checks: { from: "repo" }, ifFailed: { action: "retry" }, maxAttempts: 3 };
+    for (const order of [[QUIET_CHECKED, lint], [lint, QUIET_CHECKED]]) {
+      const id = await start(engine(fakeRuntime([edits(FIXED), says("Fine."), edits({ "app.txt": "polished away\n" })])), workflow([...order, { id: "polish" }]));
+      expect(story(id)).toContain(`check ${CHECK} exit 1`);
+      expect(item(id).steps[2]?.attempts[0]).toMatchObject({ result: "failed" });
+      expect(item(id).outcome).toBeUndefined();
+    }
+    const kept = await start(engine(fakeRuntime([edits(FIXED), says("Fine."), edits({ "app.txt": "fixed\npolished\n" })])), workflow([QUIET_CHECKED, lint, { id: "polish" }]));
+    expect(item(kept).steps[2]?.attempts[0]?.checks.map((c) => c.command)).toEqual([CHECK, "test -f app.txt"]);
+    expect(item(kept).state).toBe("done");
+  });
+
   it("finish: [pull-request] with a last step you approve says a commit follows the approval", SLOW, async () => {
     setRepo({ ...repo, checks: [CHECK] });
     const id = await start(engine(fakeRuntime([edits(FIXED)])), workflow([{ id: "change", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["pull-request"] }));

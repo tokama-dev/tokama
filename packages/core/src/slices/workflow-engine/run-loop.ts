@@ -31,8 +31,8 @@ import {
   checkStartInputs,
   checksBeforeCommitStep,
   connectionDerivedSteps,
+  checksBefore,
   finishCommits,
-  ownChecksBefore,
   DecisionIdSchema,
   DIFF_LIMITS,
   MAX_NOTE_CHARS,
@@ -460,11 +460,11 @@ const commitsAfter = (workflow: WorkflowRecord, stepId: StepId): boolean => work
 /**
  * The commands Tokama runs itself for a step: a `checks pass` step lists them (or takes the
  * repo's), and the step that comes before the commit (the last one that is not a reviewer) runs the
- * repo's, unless a `checks pass` step before it lists its own commands: then those. No commands: nothing runs.
+ * repo's, or, when `checks pass` steps come before it, the commands of all of them, each once. No commands: nothing runs.
  */
 const checkCommandsOf = (workflow: WorkflowRecord, step: WorkflowStepDef, repoChecks: readonly string[]): readonly string[] => {
   if (step.checks !== undefined) return "from" in step.checks ? repoChecks : step.checks.commands;
-  return checksBeforeCommitStep(workflow)?.id === step.id ? (ownChecksBefore(workflow, step.id) ?? repoChecks) : [];
+  return checksBeforeCommitStep(workflow)?.id === step.id ? (checksBefore(workflow, step.id, repoChecks) ?? repoChecks) : [];
 };
 
 /** Whether a passed attempt ran every one of these commands on exactly this tree, and every check it ran passed. */

@@ -152,13 +152,15 @@ export function checksBeforeCommitStep(workflow: Pick<WorkflowRecord, "steps" | 
 }
 
 /**
- * The commands of the last `checks pass` step before this one when it lists its own: the step before
- * the commit runs those, so what it changes is checked by the commands the workflow chose, not by the repo's.
+ * The commands of every `checks pass` step before this one, each command once: a step's own list, or the
+ * repo's where the step takes them. The step before the commit runs these, so what it changes is checked by
+ * everything the workflow chose to check; undefined when no `checks pass` step comes before it.
  */
-export function ownChecksBefore(workflow: Pick<WorkflowRecord, "steps">, stepId: StepId): readonly string[] | undefined {
+export function checksBefore(workflow: Pick<WorkflowRecord, "steps">, stepId: StepId, repoChecks: readonly string[]): readonly string[] | undefined {
   const at = workflow.steps.findIndex((step) => step.id === stepId);
-  const earlier = workflow.steps.slice(0, Math.max(at, 0)).findLast((step) => step.doneWhen === "checks pass");
-  return earlier?.checks !== undefined && "commands" in earlier.checks ? earlier.checks.commands : undefined;
+  const earlier = workflow.steps.slice(0, Math.max(at, 0)).filter((step) => step.doneWhen === "checks pass");
+  if (earlier.length === 0) return undefined;
+  return [...new Set(earlier.flatMap((step) => (step.checks !== undefined && "commands" in step.checks ? step.checks.commands : repoChecks)))];
 }
 
 /** Whether finishing the item commits: the workflow finishes with a commit or a pull request. */
@@ -176,5 +178,6 @@ export function laterChecks(workflow: Pick<WorkflowRecord, "steps" | "uses">, st
   if (later.some((step) => step.doneWhen === "checks pass" || (step.checks !== undefined && "commands" in step.checks))) return "listed";
   const before = checksBeforeCommitStep(workflow);
   if (before === undefined || !later.includes(before)) return undefined;
-  return ownChecksBefore(workflow, before.id) !== undefined ? "listed" : "repo";
+  const earlier = workflow.steps.slice(0, workflow.steps.indexOf(before)).filter((step) => step.doneWhen === "checks pass");
+  return earlier.some((step) => step.checks !== undefined && "commands" in step.checks) ? "listed" : "repo";
 }
