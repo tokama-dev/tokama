@@ -251,8 +251,13 @@ describe("Merge", () => {
     const item = await doneItem(undefined, undefined, undefined, "Fix the typo in the greeting and add a test for it");
     writeFileSync(join(repo.path, "notes.txt"), "two\n");
     await plain(repo.path, "commit", "-q", "-am", "notes on main");
+    const main = await plain(repo.path, "rev-parse", "main");
     const done = await run(item, "merge");
-    if (refusedOnOlderGit(done)) return;
+    if (refusedOnOlderGit(done)) {
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+      expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+      return expect(existsSync(wtPath(item))).toBe(true);
+    }
     expect(await plain(repo.path, "log", "-1", "--format=%s", done.finish!.merged!.commit)).toBe(`Merge ${item.worktrees[0]!.branch}: Fix the typo in the greeting and add a test for it`);
   });
 
@@ -725,8 +730,13 @@ describe("Merge: objects that do not match their ids", () => {
     await plain(repo.path, "commit", "-q", "-am", "notes on main");
     const itemBlob = await plain(repo.path, "rev-parse", `${commitOf(item)}:${long}`);
     forge(itemBlob, "base\n");
+    const main = await plain(repo.path, "rev-parse", "main");
     const done = await run(item, "merge");
-    if (refusedOnOlderGit(done)) return;
+    if (refusedOnOlderGit(done)) {
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+      expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+      return expect(existsSync(wtPath(item))).toBe(true);
+    }
     const detail = done.finish?.failed?.detail ?? "";
     expect(detail).toMatch(TAMPERED);
     expect(detail.length).toBeLessThanOrEqual(500);
@@ -1054,8 +1064,13 @@ describe("Merge: objects that do not match their ids", () => {
     const item = await doneItem();
     writeFileSync(join(repo.path, "greeting.txt"), "hi world\n");
     await plain(repo.path, "commit", "-q", "-am", "conflicting greeting");
+    const main = await plain(repo.path, "rev-parse", "main");
     const done = await run(item, "merge");
-    if (refusedOnOlderGit(done)) return;
+    if (refusedOnOlderGit(done)) {
+      expect(await plain(repo.path, "rev-parse", "main")).toBe(main);
+      expect(await plain(repo.path, "status", "--porcelain")).toBe("");
+      return expect(existsSync(wtPath(item))).toBe(true);
+    }
     expect(done.finish?.failed).toMatchObject({ reason: "conflict", detail: expect.stringMatching(/^The branch conflicts with main in greeting\.txt\./) });
   });
 
