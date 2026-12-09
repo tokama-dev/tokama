@@ -148,6 +148,8 @@ export async function mergeItem(
   if (!still.ok || still.value !== baseRef) return fail(`Your checkout left ${base} while Tokama prepared the merge. Nothing was merged; try again.`);
   // git moves the checkout only forward and refuses, without a change, when a local file would be
   // overwritten; a base branch that moved since it was read makes the fast-forward fail too.
+  // Read the line-end config before git writes the checkout: it can include a tracked file that the merge rewrites. A failed read gives no excuse.
+  const crlfByConfig = await git.crlfFromConfig(repo.path);
   const moved = await git.mergeFastForward(repo.path, target);
   if (!moved.ok) {
     const overwritten = /would be overwritten/.test(moved.error.message);
@@ -160,7 +162,7 @@ export async function mergeItem(
     return fail(`git moved your checkout, but ${base} is not at the merge (${short(target)}): the checkout changed branch meanwhile. Check your branches; Tokama recorded no merge.`);
   }
   // git wrote the checkout from the object folder, which it does not check against ids: the files the move wrote are hashed here.
-  const differing = await differingFiles(git, repo.path, baseTip.value, target);
+  const differing = await differingFiles(git, repo.path, baseTip.value, target, crlfByConfig.ok && crlfByConfig.value);
   const cleaned = await cleanUp(git, repo, worktree, item.commit, target, setupFiles);
   if (!cleaned.ok) return cleaned;
   const warning = differing.ok ? checkoutWarning(differing.value) : cutText(`Tokama could not check the files it wrote in your checkout: ${differing.error}`, DETAIL_MAX);

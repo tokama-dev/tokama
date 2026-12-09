@@ -487,10 +487,18 @@ export interface Git {
    */
   hashFiles(repo: string, paths: readonly string[]): Promise<GitResult<Map<string, string>>>;
   /**
-   * `check-attr -z eol text`: the listed paths that git writes with CRLF for every line end: `eol` is `crlf` and `text` is set or
-   * not given (`text=auto` and `-text` leave a mixed blob as it is). Reads attribute files only.
+   * `check-attr -z eol text crlf`: the listed paths that git writes with CRLF for every line end, also from a blob that holds CRLF
+   * and a lone LF. That is `eol=crlf` with `text` set, or with `text` and the legacy `crlf` both not given (`-crlf` is binary), and
+   * `text` set with no `eol` when `crlfByConfig` (see `crlfFromConfig`). `text=auto`, `-text` and `eol=lf` leave such a blob as it is,
+   * as does an unset `text` with no `eol`. Reads attribute files only.
    */
-  eolCrlfPaths(repo: string, paths: readonly string[]): Promise<GitResult<string[]>>;
+  eolCrlfPaths(repo: string, paths: readonly string[], crlfByConfig: boolean): Promise<GitResult<string[]>>;
+  /**
+   * `config -z --get-regexp ^core\.(autocrlf|eol)$`: whether config makes git write CRLF for a path with `text` set: `core.autocrlf`
+   * is true, or `core.eol` is `crlf` and `core.autocrlf` is not `input`. Values are compared whole, as git does. Config can include
+   * a tracked file that a merge rewrites, so read it before the merge writes the checkout, not after.
+   */
+  crlfFromConfig(repo: string): Promise<GitResult<boolean>>;
   /** `config --type=bool --get core.symlinks`: false when git writes a link as a plain file (a file system without links). Unset is true. */
   symlinksEnabled(repo: string): Promise<GitResult<boolean>>;
   /**
@@ -1516,19 +1524,43 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       if (ids.length !== sendable.length) return err({ reason: "failed", args: ["hash-object", "--stdin-paths"], exitCode: 0, message: "hash-object answered for another number of files" });
       return ok(new Map(sendable.map((path, at) => [path, ids[at]!])));
     },
-    async eolCrlfPaths(repo, paths) {
+    async eolCrlfPaths(repo, paths, crlfByConfig) {
       if (paths.length === 0) return ok([]);
-      return map(git(repo, ["check-attr", "-z", "eol", "text", "--", ...paths]), (out) => {
-        const attrs = out.split("\0");
-        const seen = new Map<string, { eol?: string; text?: string }>();
-        for (let at = 0; at + 2 < attrs.length; at += 3) {
-          const found = seen.get(attrs[at]!) ?? {};
-          if (attrs[at + 1] === "eol") found.eol = attrs[at + 2]!;
-          else if (attrs[at + 1] === "text") found.text = attrs[at + 2]!;
-          seen.set(attrs[at]!, found);
-        }
-        return [...seen].flatMap(([path, found]) => (found.eol === "crlf" && (found.text === "set" || found.text === "unspecified") ? [path] : []));
-      });
+      const checked = await git(repo, ["check-attr", "-z", "eol", "text", "crlf", "--", ...paths]);
+      if (!checked.ok) return checked;
+      const attrs = checked.value.split("\0");
+      const seen = new Map<string, { eol?: string; text?: string; crlf?: string }>();
+      for (let at = 0; at + 2 < attrs.length; at += 3) {
+        const found = seen.get(attrs[at]!) ?? {};
+        if (attrs[at + 1] === "eol") found.eol = attrs[at + 2]!;
+        else if (attrs[at + 1] === "text") found.text = attrs[at + 2]!;
+        else if (attrs[at + 1] === "crlf") found.crlf = attrs[at + 2]!;
+        seen.set(attrs[at]!, found);
+      }
+      const byAttribute: string[] = [];
+      const byConfig: string[] = [];
+      for (const [path, found] of seen) {
+        // With `text` not given, git reads the legacy `crlf` attribute: `-crlf` is binary and `eol=crlf` does nothing.
+        if (found.eol === "crlf" && (found.text === "set" || (found.text === "unspecified" && found.crlf === "unspecified"))) byAttribute.push(path);
+        else if (found.eol === "unspecified" && found.text === "set") byConfig.push(path);
+      }
+      return ok(crlfByConfig ? [...byAttribute, ...byConfig] : byAttribute);
+    },
+    async crlfFromConfig(repo) {
+      const config = await git(repo, ["config", "-z", "--get-regexp", "^core\\.(autocrlf|eol)$"]);
+      // Exit 1: neither key is set anywhere.
+      if (!config.ok && !(config.error.reason === "failed" && config.error.exitCode === 1)) return config;
+      // The last value wins, as in git. A key with no `=` is true and has no value after its name.
+      const values = new Map<string, string>();
+      for (const field of config.ok ? config.value.split("\0") : []) {
+        const split = field.indexOf("\n");
+        if (field !== "") values.set(split < 0 ? field : field.slice(0, split), split < 0 ? "true" : field.slice(split + 1));
+      }
+      // Values are compared whole, as git does: `"crlf "` is not `crlf` (git then leaves core.eol unset).
+      const autocrlf = (values.get("core.autocrlf") ?? "").toLowerCase();
+      // Only a plain true counts: an odd value leaves the file reported (git itself refuses most of them).
+      const autocrlfTrue = autocrlf === "true" || autocrlf === "yes" || autocrlf === "on" || /^\+?0*[1-9]\d*$/.test(autocrlf);
+      return ok(autocrlf !== "input" && (autocrlfTrue || (values.get("core.eol") ?? "").toLowerCase() === "crlf"));
     },
     async symlinksEnabled(repo) {
       const out = await git(repo, ["config", "--type=bool", "--get", "core.symlinks"]);

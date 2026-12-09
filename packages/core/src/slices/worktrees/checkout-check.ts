@@ -75,14 +75,17 @@ const withCrlf = (blob: Buffer): Buffer => Buffer.from(blob.toString("latin1").r
  *   a program), unless a `.gitattributes` is among the differing files: the attributes in the checkout are then not to be trusted;
  * - the rest are hashed by `git hash-object`, which makes the same conversions in reverse (line ends, `ident`, `working-tree-encoding`);
  * - two paths that differ only in case and are one file on disk (a case-insensitive file system) hold the blob of either;
- * - a blob that holds CRLF and a lone LF is written with all lines CRLF under `eol=crlf` (with `text` set or not given), which no
+ * - a blob that holds CRLF and a lone LF is written with all lines CRLF under `eol=crlf` (with `text` set or not given), or under `text` set with `core.autocrlf=true` or
+ *   `core.eol=crlf` (and `core.autocrlf` not `input`), which no
  *   reverse conversion undoes: for a path with those attributes, and only when no `.gitattributes` differs, the blob is read,
  *   hashed in Node (a forged copy does not hash to its id) and converted the same way;
  * - a file that skipped the Node hash and is byte-equal to its blob (git writes a blob with CRLF unchanged) is equal.
  * When most files differ in Node only because of a conversion, the files after the first few go to `git hash-object` unhashed.
+ * `crlfByConfig` is what `Git.crlfFromConfig` said before the merge wrote the checkout (the config can include a tracked file the merge
+ * rewrites); false, the default, gives no config excuse.
  * A file that cannot be read is listed apart, not thrown: the merge is done when this runs.
  */
-export async function differingFiles(git: Git, repoPath: string, from: string, to: string): Promise<Result<CheckoutCheck, string>> {
+export async function differingFiles(git: Git, repoPath: string, from: string, to: string, crlfByConfig = false): Promise<Result<CheckoutCheck, string>> {
   const listed = await git.diffTreeRaw(repoPath, from, to);
   if (!listed.ok) return err(listed.error.message);
   const differ: Entry[] = [];
@@ -129,10 +132,10 @@ export async function differingFiles(git: Git, repoPath: string, from: string, t
   let crlfPaths: Promise<Set<string>> | undefined;
   let attributesTrusted = false;
   const writtenCrlf = (paths: readonly string[]): Promise<Set<string>> => {
-    crlfPaths ??= attributesTrusted ? git.eolCrlfPaths(repoPath, paths).then((found) => new Set(found.ok ? found.value : [])) : Promise.resolve(new Set<string>());
+    crlfPaths ??= attributesTrusted ? git.eolCrlfPaths(repoPath, paths, crlfByConfig).then((found) => new Set(found.ok ? found.value : [])) : Promise.resolve(new Set<string>());
     return crlfPaths;
   };
-  /** True when the file is the blob of `entry` as git writes it under `eol=crlf`. `* text` with `core.eol=crlf` or `core.autocrlf=true` writes CRLF too; those cases still warn by design for now. */
+  /** True when the file is the blob of `entry` as git writes it for a path that `eolCrlfPaths` names (`eol=crlf`, or `text` with `core.autocrlf=true` or `core.eol=crlf`). */
   const holdsCrlf = async (entry: Entry, candidates: readonly string[]): Promise<boolean> => {
     if (!(await writtenCrlf(candidates)).has(entry.path)) return false;
     if (mixed >= MIXED_FILES) return false;
