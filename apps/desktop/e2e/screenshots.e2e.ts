@@ -53,18 +53,18 @@ const filterFits = (page: Page) =>
     };
     const main = box(document.querySelector("main")!);
     const bar = document.querySelector(".filter-bar")!;
-    const segments = document.querySelector(".segments")!;
+    const segments = document.querySelector(".status-segments")!;
     // A segment may be reached by scrolling, but then the filter must scroll.
     const scrolls = getComputedStyle(segments).overflowX === "auto" || getComputedStyle(segments).overflowX === "scroll";
     // Each segment is checked once scrolled into view: it must be whole inside the filter and not covered.
-    const failing = [...segments.querySelectorAll(".segment")].filter((el) => {
+    const failing = [...segments.querySelectorAll(".segmented-option")].filter((el) => {
       el.scrollIntoView({ inline: "nearest" });
       return !inside(box(el), box(segments)) || !visible(el);
     });
     segments.scrollLeft = 0;
     const range = [...bar.querySelectorAll(".range")];
     return {
-      count: segments.querySelectorAll(".segment").length,
+      count: segments.querySelectorAll(".segmented-option").length,
       barInMain: inside(box(bar), main),
       clipped: segments.scrollWidth > segments.clientWidth && !scrolls,
       ranges: range.length,
@@ -113,7 +113,7 @@ flow("the whole status filter and its range picker stay visible next to the draw
   await page.keyboard.press("End");
   await resize(1024, 700);
   await floating(false);
-  await page.locator(".segment-count").evaluateAll((els) => els.forEach((el) => (el.textContent = "123")));
+  await page.locator(".segmented-count").evaluateAll((els) => els.forEach((el) => (el.textContent = "123")));
   await fits();
   await screenshot("6-drawer-widest-1024-counts");
   await page.keyboard.press("Escape");

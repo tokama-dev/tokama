@@ -24,7 +24,7 @@ flow("a stopped item with files on disk is a group on the Active tab and words i
   expect(await kept.count()).toBe(0);
   expect(await link.innerText()).toBe("■ 1 stopped, still on disk");
   await link.click();
-  expect(await segment(page, "Active").getAttribute("aria-pressed")).toBe("true");
+  expect(await segment(page, "Active").getAttribute("aria-checked")).toBe("true");
   await kept.waitFor();
   expect(await kept.locator(".pl-group-toggle").evaluate((toggle) => toggle === document.activeElement)).toBe(true);
 

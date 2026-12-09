@@ -46,7 +46,7 @@ const mount = async (fake: ReturnType<typeof fakeBridge>, initial = DEFAULT_DESK
 const $ = (selector: string) => container.querySelector(selector);
 const $$ = (selector: string) => [...container.querySelectorAll(selector)];
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
-const segment = (label: string) => $$(".filter-bar .segment").find((el) => el.querySelector("span")?.textContent === label)!;
+const segment = (label: string) => $$(".filter-bar .segmented-option").find((el) => el.querySelector(".segmented-label")?.textContent === label)!;
 const groupNames = () => $$(".pl-group").map((el) => el.getAttribute("aria-label"));
 const group = () => $('.pl-group[data-group="on_disk"]');
 const rows = () => $$('.pl-group[data-group="on_disk"] .pl-row');
@@ -56,7 +56,7 @@ const GROUP = "Stopped · still on disk";
 describe("the group of stopped items still on disk", () => {
   it("is the last group of the Active tab: every such item whatever its age, newest first, and the range does not apply", async () => {
     await mount(fakeBridge(CONNECTED, { boardItems: [...items, RECENT, OLD] }));
-    expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Active").getAttribute("aria-checked")).toBe("true");
     expect(groupNames()).toEqual(["Needs you", "Running", GROUP]);
     expect($(".range")).not.toBeNull();
     expect($('.pl-group[data-group="on_disk"] .pl-group-count')?.textContent).toBe("2");
@@ -88,12 +88,12 @@ describe("the group of stopped items still on disk", () => {
 
   it("changes no count but its own: the Active count, and what the tabs and the header say about live and done work", async () => {
     await mount(fakeBridge(CONNECTED, { boardItems: items }));
-    const tabs = $$(".filter-bar .segment").map((el) => el.textContent);
+    const tabs = $$(".filter-bar .segmented-option").map((el) => el.textContent);
     const words = summary();
     act(() => root.unmount());
     root = createRoot(container);
     await mount(fakeBridge(CONNECTED, { boardItems: [...items, RECENT, OLD] }));
-    expect($$(".filter-bar .segment").map((el) => el.textContent)).toEqual(tabs);
+    expect($$(".filter-bar .segmented-option").map((el) => el.textContent)).toEqual(tabs);
     expect(summary()).toBe(`${words} · ■ 2 stopped, still on disk`);
   });
 
@@ -137,7 +137,7 @@ describe("the header's words", () => {
     const link = $(".summary-on-disk") as HTMLButtonElement;
     expect(link.textContent).toBe("■ 2 stopped, still on disk");
     await click(link);
-    expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Active").getAttribute("aria-checked")).toBe("true");
     expect(rows()).toHaveLength(2);
     expect(document.activeElement).toBe($(".pl-group-toggle"));
     expect(fake.saveLayout).toHaveBeenCalledWith({ stoppedClosed: false });

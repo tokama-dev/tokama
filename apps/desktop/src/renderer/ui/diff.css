@@ -347,7 +347,7 @@
   font-size: var(--text-md);
 }
 
-.dv-switch .segment {
+.dv-switch .segmented-option {
   min-height: 26px;
   padding: 0 var(--space-10);
 }

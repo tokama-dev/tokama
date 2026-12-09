@@ -32,11 +32,11 @@ const text = (selector: string) => $(selector)?.textContent;
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
 const byText = (selector: string, content: string) => $$(selector).find((el) => el.textContent?.includes(content));
 const sidebarRow = (name: string) => $$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === name)!;
-const segment = (label: string) => $$(".filter-bar .segment").find((el) => el.querySelector("span")?.textContent === label)!;
+const segment = (label: string) => $$(".filter-bar .segmented-option").find((el) => el.querySelector(".segmented-label")?.textContent === label)!;
 const row = (title: string) => $$(".pl-row").find((el) => el.querySelector(".pl-title")?.textContent === title)!;
 /** The groups of the list, each with its row titles. */
 const groups = () => $$(".pl-group").map((group) => [group.getAttribute("aria-label"), [...group.querySelectorAll(".pl-title")].map((el) => el.textContent)] as const);
-const counts = () => $$(".filter-bar .segment").map((el) => el.textContent);
+const counts = () => $$(".filter-bar .segmented-option").map((el) => el.textContent?.replace("✓", ""));
 const choose = (select: Element | null, value: string) =>
   act(async () => {
     const element = select as HTMLSelectElement;
@@ -177,7 +177,7 @@ describe("status filter", () => {
   it("shows a count on every segment but All, and starts on Active", async () => {
     await mount();
     expect(counts()).toEqual(["Active5", "Needs you1", "Done1", "Failed1", "All"]);
-    expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Active").getAttribute("aria-checked")).toBe("true");
     expect(($(".range") as HTMLSelectElement).value).toBe("today");
   });
 
@@ -217,15 +217,15 @@ describe("status filter", () => {
     await click(segment("Done"));
     await choose($(".range"), "7d");
     await click(sidebarRow("Quick change"));
-    expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Active").getAttribute("aria-checked")).toBe("true");
     await click(segment("Failed"));
     await click(sidebarRow("orders-api"));
-    expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Active").getAttribute("aria-checked")).toBe("true");
     await click(sidebarRow("All work"));
-    expect(segment("Done").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Done").getAttribute("aria-checked")).toBe("true");
     expect(($(".range") as HTMLSelectElement).value).toBe("7d");
     await click(sidebarRow("Quick change"));
-    expect(segment("Failed").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Failed").getAttribute("aria-checked")).toBe("true");
   });
 
   it("counts Done and Failed in the view's range, so each number matches the list it opens", async () => {
@@ -307,7 +307,7 @@ describe("workflow and repo views", () => {
 });
 
 describe("List and Board", () => {
-  const layout = () => $$('[aria-label="Layout"] button').map((el) => [el.textContent, el.getAttribute("aria-pressed")]);
+  const layout = () => $$('[aria-label="Layout"] [role="radio"]').map((el) => [el.textContent?.replace("✓", ""), el.getAttribute("aria-checked")]);
 
   it("offers List | Board in a workflow view only, on List first", async () => {
     await mount();
@@ -602,7 +602,7 @@ describe("live updates", () => {
     const [fix, checks] = ITEMS.stock.steps as [ItemRecord["steps"][number], ItemRecord["steps"][number]];
     await fake.pushItem({ ...ITEMS.stock, steps: [{ ...fix, state: "passed" }, { ...checks, state: "running" }] } as ItemRecord);
     expect($$(".column-heading").map((el) => el.textContent)).toEqual(["Queued0", "Fix0", "Run checks2", "Done0"]);
-    expect(segment("Active").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Active").getAttribute("aria-checked")).toBe("true");
   });
 });
 

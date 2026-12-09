@@ -589,7 +589,7 @@ async function report(name: string, tmp: string, engineDir: string, output: stri
 
 // Locators for the screens the flows use.
 
-export const segment = (page: Page, label: string): Locator => page.locator(".filter-bar .segment", { hasText: new RegExp(`^${label}`) });
+export const segment = (page: Page, label: string): Locator => page.locator(".filter-bar .segmented-option", { has: page.locator(".segmented-label", { hasText: new RegExp(`^${label}$`) }) });
 export const row = (page: Page, title: string): Locator =>
   page.locator(".pl-row", { has: page.locator(".pl-title").getByText(title, { exact: true }) });
 export const group = (page: Page, name: string): Locator => page.locator(`section.pl-group[aria-label="${name}"]`);

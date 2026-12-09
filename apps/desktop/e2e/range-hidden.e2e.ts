@@ -5,7 +5,7 @@ import { expect } from "vitest";
 import type { TokamaBridge } from "../src/shared/bridge.js";
 import { flow, group, HISTORY_ITEMS, segment } from "./harness.js";
 
-const countOf = async (page: Page, label: string) => Number((await segment(page, label).locator(".segment-count").textContent()) ?? "NaN");
+const countOf = async (page: Page, label: string) => Number((await segment(page, label).locator(".segmented-count").textContent()) ?? "NaN");
 const finishedCount = async (page: Page) => (await countOf(page, "Done")) + (await countOf(page, "Failed"));
 /** The sample's stopped items, each ended 35, 45 and 55 minutes before the engine started: the Ask over three repos, the unanswered question, the change that changed nothing. */
 const SAMPLE_STOPPED = ["item_1a2b3c4d-001b-4a1b-8c1d-00000000001b", "item_1a2b3c4d-001e-4a1b-8c1d-00000000001e", "item_1a2b3c4d-0020-4a1b-8c1d-000000000020"];
@@ -33,7 +33,7 @@ flow(
     await session.resize(1200, 900);
     // Nothing is open, and every finished run is from yesterday or earlier.
     const range = page.locator(".range");
-    expect(await segment(page, "Active").getAttribute("aria-pressed")).toBe("true");
+    expect(await segment(page, "Active").getAttribute("aria-checked")).toBe("true");
     expect(await range.inputValue()).toBe("today");
     const status = page.getByRole("status").filter({ hasText: "No active runs." });
     await status.waitFor();
@@ -42,7 +42,7 @@ flow(
     await screenshot("range-hidden-empty");
 
     await status.getByRole("button", { name: "Show all time" }).click();
-    expect(await segment(page, "All").getAttribute("aria-pressed")).toBe("true");
+    expect(await segment(page, "All").getAttribute("aria-checked")).toBe("true");
     expect(await range.inputValue()).toBe("all");
     await group(page, "Done all time").locator(".pl-row").first().waitFor();
 
@@ -50,7 +50,7 @@ flow(
     const next = await session.restart();
     await next.page.locator(".range").waitFor();
     expect(await next.page.locator(".range").inputValue()).toBe("all");
-    expect(await segment(next.page, "All").getAttribute("aria-pressed")).toBe("true");
+    expect(await segment(next.page, "All").getAttribute("aria-checked")).toBe("true");
   },
   "history-only",
 );
@@ -60,7 +60,7 @@ flow(
   async ({ page, screenshot, resize }) => {
     await resize(1200, 900);
     const range = page.locator(".range");
-    expect(await segment(page, "Active").getAttribute("aria-pressed")).toBe("true");
+    expect(await segment(page, "Active").getAttribute("aria-checked")).toBe("true");
     await range.waitFor();
     for (const label of ["Needs you", "Done", "Failed", "All", "Active"]) {
       await segment(page, label).click();
@@ -87,7 +87,7 @@ flow(
     await hint.click();
     expect(await range.inputValue()).toBe("all");
     // Like Show all time on the empty list, it moves to All, where the finished runs are listed.
-    expect(await segment(page, "All").getAttribute("aria-pressed")).toBe("true");
+    expect(await segment(page, "All").getAttribute("aria-checked")).toBe("true");
     expect(await hint.count()).toBe(0);
     expect(await range.evaluate((el) => el === document.activeElement)).toBe(true);
   },

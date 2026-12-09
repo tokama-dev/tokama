@@ -46,6 +46,17 @@ describe("Segmented", () => {
     expect(container.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1);
   });
 
+  it("draws a count after the label and lights it with the tone only while it is above zero", () => {
+    const options = [
+      { value: "a", label: "Alpha" },
+      { value: "b", label: "Beta", count: 0, tone: "warn", lead: <i>*</i> },
+      { value: "c", label: "Gamma", count: 3, tone: "fail" },
+    ] as const;
+    act(() => root.render(<Segmented options={options} value="a" onChange={() => undefined} label="Letters" />));
+    expect(radios().map((radio) => radio.textContent)).toEqual(["✓Alpha", "*Beta0", "Gamma3"]);
+    expect([...container.querySelectorAll(".segmented-count")].map((count) => count.getAttribute("data-tone"))).toEqual([null, "fail"]);
+  });
+
   it("names the group with `label` when nothing else does", () => {
     act(() => root.render(<Segmented options={OPTIONS} value="b" onChange={() => undefined} label="Pick a letter" />));
     const group = container.querySelector('[role="radiogroup"]')!;

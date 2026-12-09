@@ -4,9 +4,20 @@
 import type { KeyboardEvent, ReactNode } from "react";
 import { Button } from "./Button.js";
 
+export interface SegmentedOption<T extends string> {
+  readonly value: T;
+  readonly label: string;
+  /** Drawn in place of the label, which then names the option for screen readers and as its hover title. */
+  readonly icon?: ReactNode;
+  /** A mark drawn before the label (it stays decorative: the label still names the option). */
+  readonly lead?: ReactNode;
+  /** A number drawn after the label; it takes the `tone` colour while it is above zero. */
+  readonly count?: number | undefined;
+  readonly tone?: "warn" | "fail" | undefined;
+}
+
 export interface SegmentedProps<T extends string> {
-  /** `icon` is drawn in place of the label, which then names the option for screen readers and as its hover title. */
-  readonly options: readonly { readonly value: T; readonly label: string; readonly icon?: ReactNode }[];
+  readonly options: readonly SegmentedOption<T>[];
   readonly value: T;
   readonly onChange: (value: T) => void;
   /** The id of the element that names the group; or use `label`. */
@@ -42,6 +53,7 @@ export function Segmented<T extends string>({ options, value, onChange, labelled
             key={option.value}
             variant="plain"
             className="segmented-option"
+            data-value={option.value}
             role="radio"
             aria-checked={chosen}
             aria-label={option.icon === undefined ? undefined : option.label}
@@ -54,7 +66,13 @@ export function Segmented<T extends string>({ options, value, onChange, labelled
                 ✓
               </span>
             ) : null}
-            {option.icon ?? option.label}
+            {option.icon === undefined ? option.lead : null}
+            {option.icon ?? <span className="segmented-label">{option.label}</span>}
+            {option.count !== undefined && (
+              <span className="segmented-count mono" data-tone={option.count > 0 ? option.tone : undefined}>
+                {option.count}
+              </span>
+            )}
           </Button>
         );
       })}

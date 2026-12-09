@@ -120,16 +120,16 @@ describe("DiagnosticsPage", () => {
   it("filters only the view: crashes count as errors, and Send all still names every entry", async () => {
     const page = render();
     await page.show();
-    expect($$(".dg-type").map((b) => b.textContent)).toEqual(["All4", "Agent run0", "Error2", "Warning1", "Usage1"]);
+    expect($$(".segmented-option").map((b) => b.textContent)).toEqual(["✓All4", "Agent run0", "Error2", "Warning1", "Usage1"]);
     expect(container.textContent).toContain("Filters only change what you see; Send all sends everything.");
-    await click($$(".dg-type")[2]);
+    await click($$(".segmented-option")[2]);
     expect($$(".dg-entry").map((row) => row.querySelector(".dg-summary")?.textContent)).toEqual(["TypeError in the engine, while answering a request", "Engine stopped unexpectedly"]);
     await act(async () => {
       const select = $(".dg-date select") as HTMLSelectElement;
       select.value = "today";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await click($$(".dg-type")[0]);
+    await click($$(".segmented-option")[0]);
     expect($$(".dg-entry")).toHaveLength(3);
     expect(button("Send all (4)")).toBeDefined();
     await click(button("Send all (4)"));
@@ -276,7 +276,7 @@ describe("DiagnosticsPage", () => {
       const page = render({ items: SHARED, settings: SHARING_ON });
       await page.show();
       expect($(".dg-line")?.textContent).toBe("●Sharing is on. Entries are sent by themselves, about every 30 minutes.Last sent today 14:35 · 2 waiting");
-      expect($$(".dg-type").map((b) => b.textContent)).toEqual(["All4", "Agent run2", "Error2", "Warning0", "Usage0"]);
+      expect($$(".segmented-option").map((b) => b.textContent)).toEqual(["✓All4", "Agent run2", "Error2", "Warning0", "Usage0"]);
       expect($$(".dg-entry").map((row) => [row.querySelector(".dg-type-label")?.textContent, row.querySelector(".dg-sent")?.textContent])).toEqual([
         ["Agent run", "○Waiting"],
         ["Agent run", "○Waiting"],

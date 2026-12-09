@@ -32,6 +32,19 @@
   color: var(--text);
 }
 
+.segmented-count {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.segmented-count[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.segmented-count[data-tone="fail"] {
+  color: var(--fail);
+}
+
 .segmented-option:focus-visible {
   outline: var(--focus-ring-wide);
   outline-offset: -2px;

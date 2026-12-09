@@ -33,7 +33,7 @@ const text = (selector: string) => $(selector)?.textContent;
 const click = (el: Element | null) => act(async () => (el as HTMLElement).click());
 const press = (key: string) => act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
 const sidebarRow = (name: string) => $$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === name)!;
-const segment = (label: string) => $$(".filter-bar .segment").find((el) => el.querySelector("span")?.textContent === label)!;
+const segment = (label: string) => $$(".filter-bar .segmented-option").find((el) => el.querySelector(".segmented-label")?.textContent === label)!;
 
 // A first launch: no repos, no work yet (the test data's git is fine, and it names no AI CLI).
 const noRepos = fakeBridgeWith({ repos: [] }, { boardItems: [] });
@@ -222,7 +222,7 @@ describe("a view with no work at all", () => {
     await click(sidebarRow("checkout-web"));
     expect(text(".board .empty-state-title")).toBe("No work yet");
     await click(sidebarRow("DB slow query check"));
-    await click($$(".layout .segment").find((el) => el.textContent === "Board")!);
+    await click($$(".layout .segmented-option").find((el) => el.textContent?.endsWith("Board"))!);
     expect(text(".board .empty-state-title")).toBe("No work yet");
     expect($(".columns")).toBeNull();
   });

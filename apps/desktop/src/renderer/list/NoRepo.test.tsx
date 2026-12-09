@@ -106,7 +106,7 @@ describe("No repo in the work list", () => {
     expect(rowTitles()).toEqual(["Checkout 5xx after the 14:05 deploy"]);
     expect($(".breadcrumb .crumb-here h1")?.textContent).toBe("No repo");
     expect(sidebarRow("No repo")?.getAttribute("aria-current")).toBe("page");
-    await click($$(".filter-bar .segment").find((el) => el.querySelector("span")?.textContent === "All"));
+    await click($$(".filter-bar .segmented-option").find((el) => el.querySelector(".segmented-label")?.textContent === "All"));
     const calls = (fake.bridge.query as unknown as { mock: { calls: [{ type: string; noRepo?: true; repo?: string }][] } }).mock.calls;
     const asked = calls.map(([query]) => query).filter((query) => query.type === "item_list");
     expect(asked.length).toBeGreaterThan(0);

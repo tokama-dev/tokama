@@ -44,7 +44,7 @@ const $ = (selector: string) => container.querySelector(selector);
 const $$ = (selector: string) => [...container.querySelectorAll(selector)];
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click());
 const button = (label: string) => $$("button").find((el) => el.textContent === label) as HTMLButtonElement | undefined;
-const segment = (label: string) => $$(".filter-bar .segment").find((el) => el.querySelector("span")?.textContent === label)!;
+const segment = (label: string) => $$(".filter-bar .segmented-option").find((el) => el.querySelector(".segmented-label")?.textContent === label)!;
 const titles = () => $$(".pl-title").map((el) => el.textContent);
 const groupNames = () => $$(".pl-group").map((el) => el.getAttribute("aria-label"));
 const days = () => $$(".pl-day").map((el) => el.textContent);
@@ -72,7 +72,7 @@ function yesterday(count: number): ItemRecord[] {
     return { ...ITEMS.done, id: `item_00000000-0000-4000-8000-0000000a${n}`, title: `Yesterday ${index + 1}`, createdAt: NOW - 24 * 60 * 60_000 - index * 60_000 } as ItemRecord;
   });
 }
-const counted = () => $$(".filter-bar .segment").map((el) => el.textContent);
+const counted = () => $$(".filter-bar .segmented-option").map((el) => el.textContent?.replace("✓", ""));
 const status = () => $(".pl-hidden")?.parentElement;
 
 describe("range hides finished runs", () => {
@@ -99,7 +99,7 @@ describe("range hides finished runs", () => {
     expect($(".range-hidden")).toBeNull();
     expect($(".pl-empty")).toBeNull();
     await click(button("Show all time"));
-    expect(segment("All").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("All").getAttribute("aria-checked")).toBe("true");
     expect(($(".range") as HTMLSelectElement).value).toBe("all");
     expect(fake.saveLayout).toHaveBeenLastCalledWith(expect.objectContaining({ lastFilter: { status: "all", range: "all" } }));
     expect(groupNames()).toEqual(["Needs you", "Running", "Done all time", "Failed all time", "Stopped all time"]);
@@ -116,7 +116,7 @@ describe("range hides finished runs", () => {
     expect($(".pl-hidden .empty-state-title")?.textContent).toBe("No done runs in this range.");
     expect($(".pl-hidden .empty-state-text")?.textContent).toBe("8 done runs from earlier are hidden by the range ‘Today’.");
     await click(button("Show all time"));
-    expect(segment("Done").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Done").getAttribute("aria-checked")).toBe("true");
     expect(($(".range") as HTMLSelectElement).value).toBe("all");
     expect($$(".pl-row")).toHaveLength(8);
   });
@@ -133,7 +133,7 @@ describe("range hides finished runs", () => {
     hint.focus();
     await click(hint);
     expect(($(".range") as HTMLSelectElement).value).toBe("all");
-    expect(segment("All").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("All").getAttribute("aria-checked")).toBe("true");
     expect($(".range-hidden")).toBeNull();
     expect(document.activeElement).toBe($(".range"));
   });
@@ -151,7 +151,7 @@ describe("range hides finished runs", () => {
     await mount(fakeBridge(CONNECTED, { boardItems: [...items, ...yesterday(8)] }));
     await click(segment("Done"));
     await click($(".range-hidden"));
-    expect(segment("Done").getAttribute("aria-pressed")).toBe("true");
+    expect(segment("Done").getAttribute("aria-checked")).toBe("true");
     expect(($(".range") as HTMLSelectElement).value).toBe("all");
   });
 

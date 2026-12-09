@@ -13,6 +13,7 @@ import { raisesRisk } from "../../shared/flag-words.js";
 import { FlagIcon } from "./icons.js";
 import { formatBytes } from "../format/bytes.js";
 import { Button } from "./Button.js";
+import { Segmented } from "./Segmented.js";
 import { Placeholder } from "./EmptyState.js";
 import { ExpandButton } from "./ExpandButton.js";
 import { StatusMark } from "./status.js";
@@ -337,14 +338,16 @@ function FilePanel({ file, where, columns, layout, split, onSplit, onExpand, ope
         <span className="mono dv-panel-path">{shownPath(file.path)}</span>
         <span className="mono dv-muted">{summary}</span>
         {hidden === undefined && layout === "wide" && (
-          <span className="segments dv-switch" role="group" aria-label={TEXT.diffView}>
-            <Button variant="plain" className="segment" aria-pressed={split} onClick={() => onSplit(true)}>
-              {TEXT.sideBySide}
-            </Button>
-            <Button variant="plain" className="segment" aria-pressed={!split} onClick={() => onSplit(false)}>
-              {TEXT.unified}
-            </Button>
-          </span>
+          <Segmented
+            className="dv-switch"
+            label={TEXT.diffView}
+            value={split ? "split" : "unified"}
+            onChange={(value) => onSplit(value === "split")}
+            options={[
+              { value: "split", label: TEXT.sideBySide },
+              { value: "unified", label: TEXT.unified },
+            ]}
+          />
         )}
         {hidden === undefined && layout === "narrow" && <span className="dv-switch dv-muted">{TEXT.tooNarrow}</span>}
         {headLink}

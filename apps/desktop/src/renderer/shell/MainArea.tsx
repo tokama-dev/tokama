@@ -16,6 +16,7 @@ import { OnDiskLink } from "./OnDiskLink.js";
 import { RepoIcon } from "../ui/icons.js";
 import { WorkflowIcon } from "./WorkflowIcon.js";
 import { Button } from "../ui/Button.js";
+import { Segmented } from "../ui/Segmented.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
 import { Placeholder } from "../ui/EmptyState.js";
 
@@ -143,13 +144,16 @@ export function MainArea(props: MainAreaProps) {
 
 function LayoutSwitch({ layout, onChange }: { readonly layout: Layout; readonly onChange: (layout: Layout) => void }) {
   return (
-    <div className="segments layout" role="group" aria-label={TEXT.layout}>
-      {(["list", "board"] as const).map((choice) => (
-        <Button variant="plain" key={choice} className="segment" aria-pressed={layout === choice} onClick={() => onChange(choice)}>
-          {choice === "list" ? TEXT.list : TEXT.board}
-        </Button>
-      ))}
-    </div>
+    <Segmented
+      className="layout"
+      label={TEXT.layout}
+      value={layout}
+      onChange={onChange}
+      options={[
+        { value: "list", label: TEXT.list },
+        { value: "board", label: TEXT.board },
+      ]}
+    />
   );
 }
 
