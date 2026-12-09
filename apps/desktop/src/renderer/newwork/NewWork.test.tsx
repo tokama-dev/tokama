@@ -679,8 +679,8 @@ describe("New work input", () => {
 
   it("switches the status filter from Done to Active so the new item is not hidden", async () => {
     const fake = await mount({ suggest: null });
-    const pressed = () => $$(".filter-bar .segment").filter((el) => el.getAttribute("aria-pressed") === "true").map((el) => el.getAttribute("data-kind"));
-    await click($(".filter-bar .segment[data-kind=\"done\"]"));
+    const pressed = () => $$(".filter-bar .segmented-option").filter((el) => el.getAttribute("aria-checked") === "true").map((el) => el.getAttribute("data-value"));
+    await click($(".filter-bar .segmented-option[data-value=\"done\"]"));
     expect(pressed()).toEqual(["done"]);
     await focusInput();
     await click(trigger("Workflow"));

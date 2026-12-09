@@ -161,7 +161,7 @@ describe("the While you were away strip", () => {
     expect($$(".away-line")).toHaveLength(5);
     expect(text($(".away-group-more"))).toBe("and 2 more");
     await click(buttonIn(strip(), "and 2 more"));
-    expect($(".filter-bar .segment[aria-pressed='true']")?.textContent).toContain("Done");
+    expect($(".filter-bar .segmented-option[aria-checked='true']")?.textContent).toContain("Done");
   });
 
   it("offers Merge on a finished item that can be merged, and Open otherwise", async () => {

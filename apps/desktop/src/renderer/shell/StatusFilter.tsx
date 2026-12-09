@@ -7,6 +7,7 @@ import { type Filter, filterCounts, type Range, RANGES, STATUS_FILTERS, type Sta
 import type { Ref } from "react";
 import { SearchIcon } from "../ui/icons.js";
 import { Button, CloseButton } from "../ui/Button.js";
+import { Segmented } from "../ui/Segmented.js";
 
 const TEXT = {
   group: "Status filter",
@@ -50,21 +51,19 @@ export function StatusFilter({ items, finishedCounts, filter, now, onChange, sea
   const hiddenTitle = hidden === undefined ? "" : TEXT.hiddenTitle(RANGES.find((range) => range.id === filter.range)?.label ?? filter.range, hidden.count);
   return (
     <div className="filter-bar">
-      <div className="segments" role="group" aria-label={TEXT.group}>
-        {STATUS_FILTERS.map(({ id, label }) => {
-          const count = id === "all" ? undefined : counts[id];
-          return (
-            <Button variant="plain" key={id} className="segment" aria-pressed={filter.status === id} data-kind={id} onClick={() => onChange({ status: id as Status })}>
-              <span>{label}</span>
-              {count !== undefined && (
-                <span className="segment-count mono" data-active={count > 0 || undefined}>
-                  {count}
-                </span>
-              )}
-            </Button>
-          );
-        })}
-      </div>
+      <Segmented
+        className="status-segments"
+        size="compact"
+        label={TEXT.group}
+        value={filter.status}
+        onChange={(status) => onChange({ status })}
+        options={STATUS_FILTERS.map(({ id, label }) => ({
+          value: id as Status,
+          label,
+          count: id === "all" ? undefined : counts[id],
+          tone: id === "needs" ? ("warn" as const) : id === "failed" ? ("fail" as const) : undefined,
+        }))}
+      />
       <select ref={rangeRef} className="range" aria-label={TEXT.range} value={filter.range} onChange={(event) => onChange({ range: event.target.value as Range })}>
         {RANGES.map(({ id, label }) => (
           <option key={id} value={id}>

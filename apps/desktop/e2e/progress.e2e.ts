@@ -86,7 +86,7 @@ flow("shows a done item's step, attempt and total times, with the time it waited
 flow("moves only working board cards, and keeps everything still with reduced motion", async ({ page, resize, screenshot }) => {
   await resize(1440, 900);
   await sidebarRow(page, "Plan and build").click();
-  await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Board" }).click();
   const working = page.locator(".card[data-live='true']");
   await expect.poll(() => working.count(), { message: "working cards" }).toBeGreaterThan(0);
   expect(await working.first().locator(".card-working").innerText()).toMatch(/^(working|checking)$/);

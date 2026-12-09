@@ -17,7 +17,7 @@ flow("resizing the sidebar and the drawer, a restart finds the same widths and v
   const { page, home, screenshot, resize } = session;
   // Both panels at their new widths need a window this wide.
   await resize(1200, 900);
-  await page.getByRole("button", { name: "Done" }).click();
+  await segment(page, "Done").click();
   await page.locator(".range").selectOption("30d");
   await openRow(page, DONE);
   await drawer(page).getByRole("heading", { name: DONE }).waitFor();
@@ -96,7 +96,7 @@ flow("the window comes back where it was, and a broken file gives the defaults",
 
 flow("a narrow window makes the drawer give way and then float over the main area", async ({ page, resize, screenshot }) => {
   await resize(1500, 900);
-  await page.getByRole("button", { name: "Done" }).click();
+  await segment(page, "Done").click();
   await page.locator(".range").selectOption("30d");
   await openRow(page, DONE);
   await drawer(page).getByRole("heading", { name: DONE }).waitFor();

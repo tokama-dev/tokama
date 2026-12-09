@@ -1371,7 +1371,7 @@ describe("a Done row's split button", () => {
   const showDone = async (items: ItemRecord[]) => {
     const fake = fakeBridge(items);
     await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={finishable.createdAt + 60_000} />));
-    const done = $$(".filter-bar .segment").find((el) => el.textContent?.startsWith("Done")) as HTMLButtonElement;
+    const done = $$(".filter-bar .segmented-option").find((el) => el.textContent?.startsWith("Done")) as HTMLButtonElement;
     await act(async () => done.click());
     return fake;
   };
@@ -1418,7 +1418,7 @@ describe("Finish: review fixes", () => {
   const showDone = async (items: ItemRecord[]) => {
     const fake = fakeBridge(items);
     await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={finishable.createdAt + 60_000} />));
-    await act(async () => ($$(".filter-bar .segment").find((el) => el.textContent?.startsWith("Done")) as HTMLButtonElement).click());
+    await act(async () => ($$(".filter-bar .segmented-option").find((el) => el.textContent?.startsWith("Done")) as HTMLButtonElement).click());
     return fake;
   };
   const wrap = () => $$(".pl-row-wrap").find((el) => el.querySelector(".pl-row")?.getAttribute("data-item-id") === finishable.id)!;
@@ -1465,7 +1465,7 @@ describe("Finish: review fixes", () => {
     const original = fake.query.getMockImplementation()!;
     fake.query.mockImplementation(async (q) => (q.type === "setup" ? { ok: true, data: loggedOut } : original(q)));
     await act(async () => root.render(<App bridge={fake.bridge} retryDelayMs={10} now={finishable.createdAt + 60_000} />));
-    await act(async () => ($$(".filter-bar .segment").find((el) => el.textContent?.startsWith("Done")) as HTMLButtonElement).click());
+    await act(async () => ($$(".filter-bar .segmented-option").find((el) => el.textContent?.startsWith("Done")) as HTMLButtonElement).click());
     await openMenu();
     expect(menuItems().every((el) => el.tabIndex === -1)).toBe(true);
     const pr = menuItems()[1]!;
@@ -2122,8 +2122,8 @@ describe("ItemDrawer full view", () => {
     expect($$(".dv-srow").map(cells)).toEqual(["@@ -1,3 +1,3 @@", "1||keep|1||keep", "2|−|old one|2|+|new one", "3|−|old two|||", "4||end|3||end"]);
     expect($$(".dv-srow")[3]?.querySelectorAll('[aria-label="no line"]').length).toBe(1);
     expect(text(".dv-by")).toBe("by Local builder · qwen3-coder:30b");
-    expect($$(".dv[data-layout] .dv-switch .segment").map((el) => [el.textContent, el.getAttribute("aria-pressed")])).toEqual([
-      ["Side by side", "true"],
+    expect($$(".dv[data-layout] .dv-switch .segmented-option").map((el) => [el.textContent, el.getAttribute("aria-checked")])).toEqual([
+      ["✓Side by side", "true"],
       ["Unified", "false"],
     ]);
     await click(button("Unified"));

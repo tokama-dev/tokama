@@ -42,7 +42,7 @@ flow("a failed row names the failing check and a done row its checks, without th
   await resize(1200, 800);
 
   await sidebarRow(page, "Quick change").click();
-  await page.getByRole("group", { name: "Layout" }).getByRole("button", { name: "Board" }).click();
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Board" }).click();
   await page.locator(".columns").waitFor();
   await segment(page, "All").click();
   await page.locator(".range").selectOption("30d");

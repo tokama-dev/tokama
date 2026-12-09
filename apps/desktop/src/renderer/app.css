@@ -485,49 +485,12 @@
   padding: var(--space-10) 0 var(--space-2);
 }
 
-.segments {
-  display: inline-flex;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
+.filter-bar .status-segments {
+  flex: 0 1 auto;
+  min-width: 0;
   /* Counts of three digits can make the segments wider than the filter: they scroll, nothing is cut off. */
   overflow-x: auto;
   overflow-y: hidden;
-}
-
-.segment {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-6);
-  min-height: 28px;
-  padding: 0 var(--space-10);
-  border-left: 1px solid var(--hairline);
-  color: var(--muted);
-}
-
-.segment:first-child {
-  border-left: 0;
-}
-
-.segment:hover {
-  color: var(--text-2);
-}
-
-.segment[aria-pressed="true"] {
-  background: var(--raised);
-  color: var(--text);
-}
-
-.segment-count {
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-
-.segment[data-kind="needs"] .segment-count[data-active] {
-  color: var(--warn);
-}
-
-.segment[data-kind="failed"] .segment-count[data-active] {
-  color: var(--fail);
 }
 
 .range {

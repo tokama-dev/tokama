@@ -13,6 +13,7 @@ import { useDiagnostics } from "./useDiagnostics.js";
 import { Button } from "../ui/Button.js";
 import { CopyButton, toClipboard } from "../ui/CopyButton.js";
 import { ErrorRetry } from "../ui/ErrorRetry.js";
+import { Segmented } from "../ui/Segmented.js";
 import { StatusMark } from "../ui/status.js";
 import { NOT_PUBLIC, SUPPORT_EMAIL, SupportMailText } from "../ui/SupportMail.js";
 import { Switch } from "../ui/Switch.js";
@@ -217,15 +218,12 @@ export function DiagnosticsPage({ bridge, connection, onOpenPrivacy, now: fixedN
       ) : (
         <>
           <div className="dg-filters">
-            <div className="dg-types" role="radiogroup" aria-label={TEXT.type}>
-              {TYPE_FILTERS.map(({ id, label }) => (
-                <Button variant="plain" key={id} role="radio" aria-checked={typeFilter === id} className="dg-type" onClick={() => setTypeFilter(id)}>
-                  {id !== "all" && <TypeIcon type={id} />}
-                  {label}
-                  <span className="dg-count mono">{count(id)}</span>
-                </Button>
-              ))}
-            </div>
+            <Segmented
+              label={TEXT.type}
+              value={typeFilter}
+              onChange={setTypeFilter}
+              options={TYPE_FILTERS.map(({ id, label }) => ({ value: id, label, lead: id === "all" ? undefined : <TypeIcon type={id} />, count: count(id) }))}
+            />
             <label className="dg-date">
               {TEXT.date}
               <select value={dateFilter} onChange={(event) => setDateFilter(event.target.value as DateFilter)}>

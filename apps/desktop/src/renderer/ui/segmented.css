@@ -19,6 +19,11 @@
   white-space: nowrap;
 }
 
+.segmented-compact .segmented-option {
+  min-height: 28px;
+  padding: 0 var(--space-10);
+}
+
 .segmented-option:first-child {
   border-left: 0;
 }
@@ -30,6 +35,19 @@
 .segmented-option[aria-checked="true"] {
   background: var(--raised);
   color: var(--text);
+}
+
+.segmented-count {
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+.segmented-count[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.segmented-count[data-tone="fail"] {
+  color: var(--fail);
 }
 
 .segmented-option:focus-visible {

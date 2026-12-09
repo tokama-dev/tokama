@@ -50,38 +50,6 @@
   padding: 0 var(--space-28) var(--space-12);
 }
 
-.dg-types {
-  display: flex;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.dg-type {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-6);
-  min-height: 32px;
-  padding: 0 var(--space-12);
-  border-left: 1px solid var(--hairline);
-  color: var(--text-2);
-  font-size: var(--text-base);
-}
-
-.dg-type:first-child {
-  border-left: 0;
-}
-
-.dg-type[aria-checked="true"] {
-  background: var(--raised);
-  color: var(--text);
-}
-
-.dg-count {
-  font-size: var(--text-sm);
-  color: var(--muted);
-}
-
 .dg-date {
   display: inline-flex;
   align-items: center;
