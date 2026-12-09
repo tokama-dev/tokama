@@ -84,9 +84,9 @@ jobs:
             if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq '^(\.github/workflows/|\.github/actions/|pnpm-lock\.yaml$|apps/engine/|apps/desktop/(electron-builder\.yml$|package\.json$|build/|scripts/|packaging/|src/main/update/))'; then
               linux_package=true
             fi
-            # The older-git job (about 1 min of tests) runs when the git wrapper, the workflows or the lockfile
-            # change. An empty list (failed query) runs it.
-            if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq '^(packages/core/src/kernel/git/|\.github/workflows/|pnpm-lock\.yaml$)'; then
+            # The older-git job (about 1 min of tests) runs when the kernel, the worktrees or workflow-engine
+            # slices, the workflows or the lockfile change. An empty list (failed query) runs it.
+            if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq '^(packages/core/src/(kernel|slices/worktrees|slices/workflow-engine)/|\.github/workflows/|pnpm-lock\.yaml$)'; then
               git_older=true
             fi
           elif [ "$EVENT" = schedule ]; then
@@ -314,7 +314,7 @@ jobs:
   # The other jobs run a new git, so they never take the paths for git before 2.40 and 2.41 (no
   # --merge-base, no --attr-source) or check that git before 2.54 has no config hooks. Tests that
   # need a newer git assert the refusal an older git gives. Not a required check. Nightly and
-  # manual runs, and pull requests that the plan job says touch the git wrapper.
+  # manual runs, and pull requests that the plan job says touch the kernel, worktrees or workflow-engine code.
   git-older:
     name: git 2.39 (ubuntu-latest)
     needs: plan
