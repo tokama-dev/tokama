@@ -250,6 +250,8 @@ export async function restoreWorktree(git: Git, repo: WorktreeRepo, worktree: It
  * The item's worktree when git has it registered at the item's folder on the item's branch, with
  * the branch's commit as its base: for a start that crashed after `createWorktree` and before the
  * worktree was recorded. Only for an item that has not started a step, so nothing ran in it.
+ * A worktree with no index is a start that stopped before its checkout, and maybe before its push
+ * block: it is removed with its branch (nothing ran in it) and none is returned, so the caller makes it again.
  */
 export async function findItemWorktree(git: Git, repo: WorktreeRepo, itemId: ItemId, options: { readonly subfolder?: string } = {}): Promise<Result<ItemWorktree | undefined, WorktreeError>> {
   const branch = itemBranch(itemId);
@@ -259,7 +261,12 @@ export async function findItemWorktree(git: Git, repo: WorktreeRepo, itemId: Ite
   const target = await real(worktreePath(repo.path, { folder }));
   for (const entry of listed.value) {
     if (entry.branch === `refs/heads/${branch}` && entry.head !== undefined && (await real(entry.path)) === target) {
-      return ok({ branch, folder, baseCommit: entry.head });
+      const found = { branch, folder, baseCommit: entry.head };
+      const indexed = await git.hasIndex(entry.path);
+      if (!indexed.ok) return fail("add", indexed.error);
+      if (indexed.value) return ok(found);
+      const discarded = await discardWorktree(git, repo.path, found, { within: repo.path });
+      return discarded.ok ? ok(undefined) : discarded;
     }
   }
   return ok(undefined);

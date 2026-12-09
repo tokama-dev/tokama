@@ -1504,11 +1504,14 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     if (item.worktrees.length === 0) {
       // An item that reads several repos works in its own folder: its worktree and the copies sit side by side in it.
       const place = item.reads === undefined ? {} : { subfolder: repo.id };
-      let created = await refLedger.around(repo.path, [branchRef(itemBranch(item.id))], () => createWorktree(git, repo, item.id, place));
+      const make = () => refLedger.around(repo.path, [branchRef(itemBranch(item.id))], () => createWorktree(git, repo, item.id, place));
+      let created = await make();
       // A start that crashed after making the worktree: nothing has run in it yet, so it is reused.
+      // One that stopped before its checkout is removed by the finder, and made again here.
       if (!created.ok && created.error.reason === "exists") {
         const found = await findItemWorktree(git, repo, item.id, place);
         if (found.ok && found.value !== undefined) created = ok(found.value);
+        else if (found.ok) created = await make();
       }
       if (!created.ok) return askRunFailure(item, `Cannot create the worktree: ${created.error.message}`);
       const { branch, folder, baseCommit } = created.value;
