@@ -130,9 +130,10 @@ const FILTER_KEYS = ["clean", "smudge", "process"] as const;
  * that starts with an option (`-c`, `--work-tree`, `--attr-source`) is always probed, because only
  * `args[0]` is checked. A new entry needs a real-git test with a clean filter, a merge driver and
  * a config hook that none of them runs. Not `write-tree` or `ls-files`: they compare index
- * entries with files and can run a clean filter.
+ * entries with files and can run a clean filter. Exported for the test that holds a real-git case
+ * for each entry; no other code reads it from here.
  */
-const NO_DRIVER_COMMANDS: ReadonlySet<string> = new Set(["rev-parse", "for-each-ref", "config"]);
+export const NO_DRIVER_COMMANDS: ReadonlySet<string> = new Set(["rev-parse", "for-each-ref", "config"]);
 
 /** A probe result is reused for at most this long. */
 const PROBE_MAX_AGE_MS = 60_000;
@@ -484,9 +485,12 @@ export interface Git {
   /**
    * `worktree add --no-checkout -b <branch> <path> <startPoint>`, then `reset --hard` inside the
    * new worktree, so the filter overrides come from the config that worktree sees (includeIf
-   * gitdir, config.worktree).
+   * gitdir, config.worktree). `beforeCheckout` runs between the two, on the worktree with nothing
+   * checked out: a push block made there is in place before the first command that reads files,
+   * and that command probes the config once, with the block in it. A failure of it is returned and
+   * no checkout is made; the worktree stays for the caller to remove.
    */
-  worktreeAdd(repo: string, path: string, branch: string, startPoint: string): Promise<GitResult<void>>;
+  worktreeAdd(repo: string, path: string, branch: string, startPoint: string, beforeCheckout?: () => Promise<GitResult<void>>): Promise<GitResult<void>>;
   /**
    * Makes a `git push` run inside the worktree fail, for every remote of the repo and for a push to a URL
    * typed out, so a script an agent runs there cannot push by the plain command. It sets
@@ -1336,13 +1340,21 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     async remotePushUrls(repo, remote) {
       const refused = refuseOption(["config", "-z", "--get-all", `remote.${remote}.url`], remote);
       if (refused !== undefined) return refused;
-      for (const key of ["pushurl", "url"]) {
-        const out = await git(repo, ["config", "-z", "--get-all", `remote.${remote}.${key}`]);
-        if (out.ok) return ok(out.value.split("\0").filter((value) => value !== ""));
-        // Exit 1: the key is not set.
-        if (!(out.error.reason === "failed" && out.error.exitCode === 1)) return out;
+      // One listing of both keys: the push URLs when the remote has any, else its URLs.
+      const out = await git(repo, ["config", "-z", "--get-regexp", `^remote\\.${remote.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.(pushurl|url)$`]);
+      if (!out.ok) {
+        // Exit 1: neither key is set.
+        return out.error.reason === "failed" && out.error.exitCode === 1 ? ok([]) : out;
       }
-      return ok([]);
+      const urls: Record<"pushurl" | "url", string[] | undefined> = { pushurl: undefined, url: undefined };
+      for (const record of out.value.split("\0")) {
+        const newline = record.indexOf("\n");
+        const key = newline < 0 ? record : record.slice(0, newline);
+        // The key is read back exactly: the pattern above only narrows the listing.
+        const name = key === `remote.${remote}.pushurl` ? "pushurl" : key === `remote.${remote}.url` ? "url" : undefined;
+        if (name !== undefined) (urls[name] ??= []).push(newline < 0 ? "" : record.slice(newline + 1));
+      }
+      return ok((urls.pushurl ?? urls.url ?? []).filter((value) => value !== ""));
     },
     async filteredPaths(repo, paths) {
       if (paths.length === 0) return ok([]);
@@ -1485,12 +1497,16 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       }
       return found;
     },
-    async worktreeAdd(repo, path, branch, startPoint) {
+    async worktreeAdd(repo, path, branch, startPoint, beforeCheckout) {
       const args = ["worktree", "add", "-q", "--no-checkout", "-b", branch, "--", path, startPoint];
       const refused = refuseOption(args, path, branch, startPoint);
       if (refused !== undefined) return refused;
       const added = await git(repo, args);
       if (!added.ok) return added;
+      if (beforeCheckout !== undefined) {
+        const prepared = await beforeCheckout();
+        if (!prepared.ok) return prepared;
+      }
       // The checkout runs in the new worktree, with overrides for the config it sees.
       return map(git(path, ["reset", "-q", "--hard"]), none);
     },
