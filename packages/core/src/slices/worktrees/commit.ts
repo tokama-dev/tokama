@@ -129,8 +129,8 @@ export interface SubmoduleRecord {
   readonly under: string;
 }
 
-/** Texts of the submodule failures, also how the run loop finds one in an attempt's detail. */
-export const SUBMODULE_FAILURE_MARKS = ["files changed inside submodule", "was filled in after Start", "record of its submodule folders"] as const;
+/** Starts the message of a changed submodule folder: also how the run loop finds it in an attempt's detail. Only this failure goes to the agent; the others are for the engineer. */
+export const SUBMODULE_CHANGED_MARK = "files changed inside submodule";
 
 /**
  * The first submodule folder that cannot be committed as it is: its state differs from the record,
@@ -152,7 +152,7 @@ function submoduleChange(nested: readonly SubmoduleState[], record: SubmoduleRec
     return fail(
       before === "empty"
         ? `submodule ${folder} was filled in after Start: put the command that fills it in the repo's setup command and start the item again, or Stop`
-        : `files changed inside submodule ${folder}: Tokama does not commit inside a submodule. Undo the changes in ${folder}, or Stop`,
+        : `${SUBMODULE_CHANGED_MARK} ${folder}: Tokama does not commit inside a submodule. Undo the changes in ${folder}, or Stop`,
     );
   }
   return undefined;
