@@ -483,18 +483,25 @@ describe("differingFiles", () => {
           expect(await differ(base, third, read.ok ? read.value : null)).toEqual(["mixed.txt"]);
         });
 
-        it("sees the named file through a link and under another case", SLOW, async () => {
+        /** The item rewrites `rules`, config names it as `named`, and the forged copy is excused by the new rules unless the change is seen. */
+        const namedThrough = async (named: string) => {
+          const base = await commit({ rules: "" });
+          await plain("config", "core.attributesFile", named);
+          writeFileSync(join(repo, "rules"), "* text eol=crlf\n");
+          const third = await commitRaw({ rules: await rawBlob("* text eol=crlf\n"), "mixed.txt": await rawBlob(mixedBlob) });
+          writeFileSync(join(repo, "mixed.txt"), converted);
+          expect(await differ(base, third, NO_CONFIG)).toEqual([]);
+          expect(await differ(base, third)).toEqual(["mixed.txt"]);
+        };
+
+        it("sees the named file through a link", SLOW, async () => {
           symlinkSync(join(repo, "rules"), join(home, "rules-link"));
-          for (const named of [join(home, "rules-link"), join(repo, "RULES")]) {
-            await plain("reset", "-q", "--hard", first);
-            const base = await commit({ rules: "" });
-            await plain("config", "core.attributesFile", named);
-            writeFileSync(join(repo, "rules"), "* text eol=crlf\n");
-            const third = await commitRaw({ rules: await rawBlob("* text eol=crlf\n"), "mixed.txt": await rawBlob(mixedBlob) });
-            writeFileSync(join(repo, "mixed.txt"), converted);
-            expect(await differ(base, third, NO_CONFIG)).toEqual([]);
-            expect(await differ(base, third)).toEqual(["mixed.txt"]);
-          }
+          await namedThrough(join(home, "rules-link"));
+        });
+
+        // On a case-sensitive disk git reads no file under the other case, so there is nothing to excuse; only a disk that holds one file under both names is tested.
+        it.skipIf(!caseInsensitive)("sees the named file under another case", SLOW, async () => {
+          await namedThrough(join(repo, "RULES"));
         });
 
         it("names the converted file when the read failed", SLOW, async () => {
