@@ -138,7 +138,7 @@ function listFiles(dir: string): string[] {
 }
 
 const ruleIds = (result: ESLint.LintResult) =>
-  [...new Set(result.messages.flatMap((m) => (m.ruleId ? [m.ruleId] : [])))].sort();
+  [...new Set(result.messages.flatMap((m) => (m.ruleId && m.severity === 2 ? [m.ruleId] : [])))].sort();
 
 const errorRules = async (path: string, code: string) => {
   const [result] = await eslint.lintText(code, { filePath: join(fixtureRoot, path) });
@@ -309,6 +309,70 @@ describe("eslint preset: desktop", () => {
     expect(await errorRules(`${desktop}/renderer/drawer/virtual.tsx`, code)).toEqual([SYNTAX]);
     expect(await errorRules(`${desktop}/renderer/ui/virtual.tsx`, code)).toEqual([]);
     expect(await errorRules(`${desktop}/renderer/drawer/virtual.test.tsx`, code)).toEqual([]);
+  });
+
+  it.each([
+    ["renderer/virtual.tsx", "electron"],
+    ["renderer/virtual.tsx", "node:fs"],
+    ["renderer/virtual.tsx", "fs/promises"],
+    ["renderer/virtual.tsx", "lucide-react"],
+    ["renderer/virtual.tsx", "lucide-react/dynamic"],
+    ["renderer/virtual.tsx", "../main/connection.js"],
+    ["renderer/virtual.tsx", "@fortawesome/free-solid-svg-icons"],
+    ["renderer/ui/Button.tsx", "node:fs"],
+    ["shared/virtual.ts", "electron"],
+    ["preload/virtual.ts", "node:fs"],
+    ["preload/virtual.ts", "@tokama/client"],
+    ["main/virtual.ts", "lucide-react"],
+    ["main/virtual.ts", "@tokama/core/dist/index.js"],
+    ["main/virtual.ts", "@tokama/engine"],
+  ])("refuses import() in %s the same as a static import of %s", async (path, specifier) => {
+    expect(await errorRules(`${desktop}/${path}`, `export const m = await import("${specifier}");`)).toEqual([SYNTAX]);
+    expect(await errorRules(`${desktop}/${path}`, `import "${specifier}";`)).toEqual([IMPORTS]);
+  });
+
+  it("lets import() load what a static import may load", async () => {
+    expect(await errorRules(`${desktop}/main/virtual.ts`, 'export const m = await import("node:fs");\nexport const e = await import("electron");')).toEqual([]);
+    expect(await errorRules(`${desktop}/renderer/virtual.tsx`, 'export const m = await import("./Other.js");')).toEqual([]);
+    for (const file of ["renderer/ui/icons.tsx", "renderer/shell/WorkflowIcon.tsx", "renderer/shell/WorkflowIcon.test.tsx"]) {
+      expect(await errorRules(`${desktop}/${file}`, 'export const m = await import("lucide-react");'), file).toEqual([]);
+    }
+    expect(await errorRules(`${desktop}/renderer/virtual.test.tsx`, 'export const m = await import("node:fs");')).toEqual([]);
+  });
+
+  it("keeps refusing import() of what stays forbidden in the Lucide files and in tests", async () => {
+    for (const file of ["renderer/ui/icons.tsx", "renderer/shell/WorkflowIcon.tsx"]) {
+      expect(await errorRules(`${desktop}/${file}`, 'export const m = await import("node:fs");'), file).toEqual([SYNTAX]);
+    }
+    expect(await errorRules(`${desktop}/renderer/virtual.test.tsx`, 'export const m = await import("@tokama/core/dist/index.js");')).toEqual([SYNTAX]);
+  });
+
+  it.each(["renderer/virtual.tsx", "renderer/ui/Button.tsx", "renderer/shell/WorkflowIcon.tsx", "shared/virtual.ts", "preload/virtual.ts"])(
+    "refuses a computed import() in %s, but not in main or a test",
+    async (path) => {
+      for (const code of ["export const m = (name: string) => import(name);", "export const m = (name: string) => import(`./${name}.js`);", "export const m = import(`node:fs`);"]) {
+        expect(await errorRules(`${desktop}/${path}`, code), code).toEqual([SYNTAX]);
+      }
+      expect(await errorRules(`${desktop}/main/virtual.ts`, "export const m = (name: string) => import(name);")).toEqual([]);
+      expect(await errorRules(`${desktop}/renderer/virtual.test.tsx`, "export const m = (name: string) => import(name);")).toEqual([]);
+    },
+  );
+
+  it("keeps the screen primitive bans in a renderer file next to the import() bans", async () => {
+    const code = 'export const x = <button type="button">Go</button>;\nexport const m = await import("node:fs");';
+    for (const file of ["renderer/drawer/virtual.tsx", "renderer/shell/WorkflowIcon.tsx"]) {
+      const [result] = await eslint.lintText(code, { filePath: join(fixtureRoot, desktop, file) });
+      expect(result?.messages.map((m) => [m.ruleId, m.severity]), file).toEqual([[SYNTAX, 2], [SYNTAX, 2]]);
+    }
+  });
+
+  it.each([
+    [`${desktop}/main/virtual.ts`, "lucide-react"],
+    [`${desktop}/renderer/virtual.test.tsx`, "@tokama/core/dist/index.js"],
+    [`${core}/slices/items/virtual.ts`, "node:net"],
+    [`${core}/slices/items/virtual.ts`, "electron"],
+  ])("refuses a template specifier import() in %s of %s", async (path, specifier) => {
+    expect(await errorRules(path, `export const m = await import(\`${specifier}\`);`)).toEqual([SYNTAX]);
   });
 
   it("refuses a hook after an early return in a screen", async () => {

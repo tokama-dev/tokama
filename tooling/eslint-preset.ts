@@ -95,7 +95,7 @@ const processNetwork = {
 };
 // The same bans for literal dynamic `import("...")`, which no-restricted-imports does not see.
 const dynamicImport = ({ regex, message }: { regex: string; message: string }) => ({
-  selector: `ImportExpression[source.value=${selectorRegex(regex)}]`,
+  selector: `ImportExpression:matches([source.value=${selectorRegex(regex)}], [source.expressions.length=0][source.quasis.0.value.cooked=${selectorRegex(regex)}])`,
   message,
 });
 
@@ -189,7 +189,8 @@ const toWorkflowEngineEntry = {
 const DESKTOP = "apps/desktop/src";
 const desktopFiles = (dir: string) => `${DESKTOP}/${dir}**/*.{ts,tsx,mts,cts}`;
 // Every icon of the app is a Lucide icon, imported by name in these two files only, so the bundle holds the icons listed there and nothing else.
-const LUCIDE_FILES = [`${DESKTOP}/renderer/ui/icons.tsx`, `${DESKTOP}/renderer/shell/WorkflowIcon.tsx`];
+const ICONS_FILE = `${DESKTOP}/renderer/ui/icons.tsx`;
+const WORKFLOW_ICON_FILE = `${DESKTOP}/renderer/shell/WorkflowIcon.tsx`;
 const lucideOnlyHere = { regex: "^lucide-react(?:/(?!dynamic(?:/|$)).*)?$", message: "Import Lucide icons only in renderer/ui/icons.tsx (app icons) and renderer/shell/WorkflowIcon.tsx (workflow and agent icons); screens use those." };
 const desktopPatterns = [
   { regex: "^@tokama/core/.+", message: "desktop uses @tokama/core's public entry only, never core internals." },
@@ -223,6 +224,18 @@ const UI_PRIMITIVES = [
   { selector: "JSXAttribute[name.name='role'][value.value='tooltip']", message: "Use Tooltip from renderer/ui instead of a hand-made tooltip." },
   { selector: "JSXAttribute[name.name='role'] > JSXExpressionContainer > Literal[value='tooltip']", message: "Use Tooltip from renderer/ui instead of a hand-made tooltip." },
 ];
+// A computed `import(x)` can name any module, so the sandboxed zones allow literal specifiers only.
+const NON_LITERAL_IMPORT = {
+  selector: "ImportExpression[source.type!='Literal']",
+  message: "The renderer, shared and the preload import by literal specifier only, so lint can check what they load.",
+};
+// A zone's import bans: `no-restricted-imports` patterns plus the same bans for `import("...")`.
+// Flat config replaces rule options, so each zone restates them; `syntax` adds the zone's own selectors.
+type Severity = "error";
+const importBans = (patterns: { regex: string; message: string }[], syntax: object[] = []) => ({
+  "@typescript-eslint/no-restricted-imports": ["error", { patterns }] as [Severity, ...unknown[]],
+  "no-restricted-syntax": ["error", ...patterns.map(dynamicImport), ...syntax] as [Severity, ...unknown[]],
+});
 const preloadPatterns = [
   ...desktopPatterns,
   sandboxedNode,
@@ -335,18 +348,18 @@ export default defineConfig(
   // apps/desktop: flat config replaces rule options, so each zone lists all its patterns.
   {
     files: [desktopFiles("")],
-    rules: { "@typescript-eslint/no-restricted-imports": ["error", { patterns: desktopPatterns }] },
+    rules: importBans(desktopPatterns),
   },
   {
     files: [desktopFiles("renderer/"), desktopFiles("shared/")],
     // Tests run in Node under Vitest, not in the sandbox.
     ignores: ["**/*.test.{ts,tsx}"],
-    rules: { "@typescript-eslint/no-restricted-imports": ["error", { patterns: rendererPatterns }] },
+    rules: importBans(rendererPatterns, [NON_LITERAL_IMPORT]),
   },
   {
     files: [desktopFiles("renderer/")],
     ignores: [`${DESKTOP}/renderer/ui/**`, "**/*.test.{ts,tsx}"],
-    rules: { "no-restricted-syntax": ["error", ...UI_PRIMITIVES] },
+    rules: importBans(rendererPatterns, [NON_LITERAL_IMPORT, ...UI_PRIMITIVES]),
   },
   // A hook after an early return blanks a screen: hooks run in the same order on every render.
   {
@@ -357,15 +370,20 @@ export default defineConfig(
   {
     files: [desktopFiles("preload/")],
     ignores: ["**/*.test.{ts,tsx}"],
-    rules: { "@typescript-eslint/no-restricted-imports": ["error", { patterns: preloadPatterns }] },
+    rules: importBans(preloadPatterns, [NON_LITERAL_IMPORT]),
   },
   // The two icon files, and tests that check them, may import Lucide; the rest of each zone's patterns stay.
+  // WorkflowIcon.tsx is a screen file, so it keeps the UI primitive bans; renderer/ui is exempt from them.
   {
-    files: LUCIDE_FILES,
-    rules: { "@typescript-eslint/no-restricted-imports": ["error", { patterns: rendererPatterns.filter((pattern) => pattern !== lucideOnlyHere) }] },
+    files: [ICONS_FILE],
+    rules: importBans(rendererPatterns.filter((pattern) => pattern !== lucideOnlyHere), [NON_LITERAL_IMPORT]),
+  },
+  {
+    files: [WORKFLOW_ICON_FILE],
+    rules: importBans(rendererPatterns.filter((pattern) => pattern !== lucideOnlyHere), [NON_LITERAL_IMPORT, ...UI_PRIMITIVES]),
   },
   {
     files: [`${DESKTOP}/**/*.test.{ts,tsx}`],
-    rules: { "@typescript-eslint/no-restricted-imports": ["error", { patterns: desktopPatterns.filter((pattern) => pattern !== lucideOnlyHere) }] },
+    rules: importBans(desktopPatterns.filter((pattern) => pattern !== lucideOnlyHere)),
   },
 );
