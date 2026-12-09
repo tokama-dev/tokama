@@ -1,6 +1,6 @@
 import { type ChangeSummary, type ItemRecord, parseItemRecord, risk } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ago, ITEM_IDS, sampleChangedItems, sampleHistory, sampleItems, sampleRepoMcp, wholeItemDiff } from "./data.js";
+import { ago, dependencyDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleRepoMcp, wholeItemDiff } from "./data.js";
 
 const MINUTE = 60_000;
 
@@ -124,7 +124,7 @@ describe("sample items", () => {
     if (!parsed.ok) return;
     const [plan, build, checks, review] = parsed.value.steps;
     expect(build!.attempts!.map((attempt) => [attempt.why, attempt.said?.since !== undefined, attempt.delta?.files])).toEqual([
-      ["first", false, 5],
+      ["first", false, 9],
       ["checks_failed", true, 1],
       ["changes_requested", true, 2],
     ]);
@@ -164,6 +164,24 @@ describe("sample items", () => {
     expect((whole["change"] as ChangeSummary).files).toBe(wholeItemDiff.files.length);
     expect((whole["change"] as ChangeSummary).added).toBe(wholeItemDiff.files.reduce((sum, file) => sum + file.added, 0));
     expect((whole["change"] as ChangeSummary).removed).toBe(wholeItemDiff.files.reduce((sum, file) => sum + file.removed, 0));
+  });
+
+  it("seed every flag on a card with paths that are in that item's diff, and in the item's own flag files", () => {
+    const diffs: Record<string, { files: { path: string }[] }> = {
+      [ITEM_IDS.quickChange]: sampleDiff,
+      [ITEM_IDS.dependencyUpgrade]: dependencyDiff,
+      [ITEM_IDS.wholeItem]: wholeItemDiff,
+    };
+    for (const [itemId, diff] of Object.entries(diffs)) {
+      const item = [...sampleItems(BASE_NOW), ...sampleChangedItems(BASE_NOW)].find((candidate) => candidate.id === itemId)!;
+      const flags = (item["change"] as ChangeSummary).flags ?? [];
+      expect(flags.length, itemId).toBeGreaterThan(0);
+      const paths = diff.files.map((file) => file.path);
+      for (const flag of flags) {
+        expect(Object.keys(sampleFlagFiles[itemId]?.[flag.kind] ?? {}).sort(), `${itemId} ${flag.kind}`).toEqual([...flag.paths].sort());
+        for (const path of flag.paths) expect(paths, `${itemId} ${flag.kind}`).toContain(path);
+      }
+    }
   });
 
   it("keep their order and their offsets", () => {

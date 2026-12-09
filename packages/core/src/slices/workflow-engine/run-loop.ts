@@ -94,7 +94,7 @@ import { cutText, scrubPaths, scrubTokens } from "../../kernel/text/index.js";
 import type { Agent, RemovedRepo, Repo } from "../config/index.js";
 import { type ActivityState, callUsage, agentCliGuardDefaults, type GuardedCallResult, labelText, redactPaths, runGuardedCall, type LoopGuardSettings } from "../execution/index.js";
 import { approvedPlanFiles, filterByFlag, protectedSet, readChange, readFlagText, sharedGitHashes, sharedGitSettings, summarizeChange } from "../integrity/index.js";
-import { attemptDir, countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, transcriptFields, type ItemStore, type RecoveredItem } from "../items/index.js";
+import { attemptDir, countedAttempts, countsAsRun, openAttempt, openDecisions, recoverItems, RUN_FAILURE_CHOICES, TRANSCRIPT_FILE, transcriptFields, type ItemStore, type RecoveredItem } from "../items/index.js";
 import { buildPrompt, CHECK_OUTPUT_MAX_BYTES, itemTextSent, runsInCloud, scrubPromptText, type StepResults } from "../prompting/index.js";
 import { builtinWorkflowVersion, mayRunWithoutRepo, offersCommitByItself, withCommitByItself, withoutRepoContent } from "../workflows/index.js";
 import { checkRunOptions, checksPass, runCommand, SETUP_LIMIT_MINUTES, type CheckResult } from "../verification/index.js";
@@ -2064,7 +2064,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     // The transcript is written as the agent works, so a running attempt can be read: its
     // messages as written, and one line per tool call.
     const dir = attemptDir(stepId, attempt);
-    const transcriptPath = itemPath(item.id, `${dir}/transcript.txt`);
+    const transcriptPath = itemPath(item.id, `${dir}/${TRANSCRIPT_FILE}`);
     makeItemSubdir(item.id, dir);
     // Written before the call: a killed engine leaves this attempt's start in its folder, for the next attempt to go back to.
     if (before !== undefined) writeItemFile(item.id, `${dir}/${BEFORE_TREE_FILE}`, `${before}\n`);
@@ -3483,7 +3483,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       const files = filesOf(item.id, step.id, record.attempt);
       const outputFile = typeof file === "number" ? record.checks[file - 1]?.outputFile : undefined;
       const path =
-        file === "transcript" ? files.path("transcript.txt") : file === "setup" ? (record.setup?.outputFile === undefined ? files.path("setup.log") : files.itemPath(record.setup.outputFile)) : outputFile !== undefined ? files.itemPath(outputFile) : files.path(`check-${file}.log`);
+        file === "transcript" ? files.path(TRANSCRIPT_FILE) : file === "setup" ? (record.setup?.outputFile === undefined ? files.path("setup.log") : files.itemPath(record.setup.outputFile)) : outputFile !== undefined ? files.itemPath(outputFile) : files.path(`check-${file}.log`);
       if (!existsSync(path)) {
         return failure("not_found", file === "transcript" ? `Attempt ${record.attempt} has no saved transcript.` : file === "setup" ? `Attempt ${record.attempt} has no saved setup output.` : `Check ${file} of attempt ${record.attempt} has no saved output.`);
       }

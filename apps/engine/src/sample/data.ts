@@ -13,18 +13,6 @@ export function sampleRepoMcp(repoId: string): RepoMcpFound {
   return repoId === "orders-api" ? { files: [".mcp.json"], servers: { sql: "sample", logs: "sample" } } : NO_REPO_MCP;
 }
 
-/**
- * The files of the sample diffs that a flag counts, for a diff query that asks for one flag; a flag
- * not listed counts none. A line flag lists the numbers of its flagged lines in each file, a file flag `null`.
- */
-export const sampleFlagFiles: Partial<Record<FlagKind, Readonly<Record<string, readonly number[] | null>>>> = {
-  checks_off: { "src/sync/worker.ts": [45] },
-  tests_skipped: { "src/sync/worker.test.ts": [94] },
-  tests_edited: { "src/sync/worker.test.ts": null },
-  deps: { "package.json": null, "pnpm-lock.yaml": null },
-  outside_plan: { "docs/sync-dashboard.png": null, "fixtures/warehouses.json": null },
-};
-
 /** What the Quick change item's waiting change comes to: four flags, on the files of `sampleDiff`. */
 export const quickChangeSummary = {
   files: 4,
@@ -156,6 +144,22 @@ export const ITEM_IDS = {
   /** A done Plan and build task with a note of yours that the Builder says was not kept and the Reviewer says was kept: its risk is high. */
   noteNotKept: "item_1a2b3c4d-0024-4a1b-8c1d-000000000024",
 } as const;
+
+/**
+ * The files of each sample item's diff that a flag counts, for a diff query that asks for one flag;
+ * an item or flag not listed counts none. A line flag lists the numbers of its flagged lines in each
+ * file, a file flag `null`. Each item lists the paths of its own card's flags.
+ */
+export const sampleFlagFiles: Readonly<Record<string, Partial<Record<FlagKind, Readonly<Record<string, readonly number[] | null>>>>>> = {
+  [ITEM_IDS.quickChange]: {
+    checks_off: { "src/sync/worker.ts": [45] },
+    tests_skipped: { "src/sync/worker.test.ts": [94] },
+    tests_edited: { "src/sync/worker.test.ts": null },
+    outside_plan: { "docs/sync-dashboard.png": null, "fixtures/warehouses.json": null },
+  },
+  [ITEM_IDS.dependencyUpgrade]: { deps: { "package.json": null, "pnpm-lock.yaml": null } },
+  [ITEM_IDS.wholeItem]: { tests_skipped: { "src/drawer/finish-line.test.tsx": [11] } },
+};
 
 const agents = {
   /** The built-in Analyst of Ask. */
@@ -519,7 +523,7 @@ function wholeItemAttempts(now: number) {
   return [
     [{ attempt: 1, result: "passed", why: "first", checks: [], ownSetup: false, launch: { cliId: "claude-code", model: "sonnet", shell: false, web: false }, reportedModel: "claude-sonnet-5-5", ...timed(238, 4), ran: { commands: 3, files: 0, questions: 1, errors: 0 }, servers: ["sql", "logs"], said: said("A plan with 2 choices: the state mark on the Finish line, and the write-up button filled.") }],
     [
-      { attempt: 1, result: "passed", why: "first", checks: [], ...timed(232, 6), ran: { commands: 7, files: 3, questions: 0, errors: 1 }, said: said("Added the state mark to the Finish line, with tests."), delta: { files: 5, added: 48, removed: 10 } },
+      { attempt: 1, result: "passed", why: "first", checks: [], ...timed(232, 6), ran: { commands: 7, files: 3, questions: 0, errors: 1 }, said: said("Added the state mark to the Finish line, with tests."), delta: { files: 9, added: 44, removed: 5 } },
       {
         attempt: 2,
         result: "passed",
@@ -2117,7 +2121,7 @@ const WHOLE_ITEM_FILES = [
   ["src/drawer/write-up-button.test.tsx", "added"],
   ["src/drawer/state-mark.test.tsx", "added"],
   ["src/format/state.ts", "modified"],
-  ["src/format/state.test.ts", "modified"],
+  ["src/drawer/finish-line.test.tsx", "modified"],
 ] as const;
 
 /** What the whole-item sample committed. */
@@ -2134,7 +2138,7 @@ export const wholeItemDiff = {
       cut: false,
       hunks: [
         {
-          header: status === "added" ? `@@ -0,0 +1,${added} @@` : "@@ -10,3 +10,6 @@",
+          header: status === "added" ? `@@ -0,0 +1,${added} @@` : `@@ -10,${removed} +10,${added} @@`,
           lines: [...(removed > 0 ? ["-// before"] : []), ...Array.from({ length: added }, (_, n) => `+// line ${n + 1}`)],
         },
       ],

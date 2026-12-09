@@ -61,9 +61,9 @@ import { sampleLinesReply } from "./lines.js";
 import { DIFF_DECISION_ID, dependencyDiff, failedDiff, finishedDiff, findingsDecision, findingsLine, FOLLOW_UP_ANSWERS, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleInputs, sampleItems, sampleOutputs, sampleQuestionItems, sampleSetup, sampleSetupFor, sampleSetupItems, wholeItemDiff } from "./data.js";
 
 /** A sample diff cut to the files one flag counts (all of it with no flag), as the real engine cuts a real change. */
-function cutToFlag<T extends object>(diff: T, flag: FlagKind | undefined): T {
+function cutToFlag<T extends object>(itemId: ItemId, diff: T, flag: FlagKind | undefined): T {
   if (flag === undefined || !("files" in diff)) return diff;
-  const wanted = sampleFlagFiles[flag] ?? {};
+  const wanted = sampleFlagFiles[itemId]?.[flag] ?? {};
   const files = (diff.files as { path: string; cut: boolean }[])
     .filter((file) => file.path in wanted)
     .map((file) => ({ ...file, ...(wanted[file.path] != null && { flagged: wanted[file.path] }) }));
@@ -540,7 +540,7 @@ export class SampleEngine {
     if (item.decision?.id !== decisionId || decisionId !== DIFF_DECISION_ID) return err({ code: "stale_decision", message: `decision ${decisionId} is not open, or has no change to show` });
     const diff = parseQueryResult("decision_diff", sampleDiff);
     if (!diff.ok) throw new Error(`invalid sample diff: ${JSON.stringify(diff.error.issues)}`);
-    return ok(cutToFlag(diff.value, flag));
+    return ok(cutToFlag(itemId, diff.value, flag));
   }
 
   /**
@@ -561,7 +561,7 @@ export class SampleEngine {
           : { kind: "worktree", ...canned };
     const diff = parseQueryResult("item_diff", change);
     if (!diff.ok) throw new Error(`invalid sample item diff: ${JSON.stringify(diff.error.issues)}`);
-    return ok(cutToFlag(diff.value, flag));
+    return ok(cutToFlag(itemId, diff.value, flag));
   }
 
   /** The canned final message of a sample step's attempt; attempts the sample has no text for have none. */
