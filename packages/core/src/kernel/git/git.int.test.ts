@@ -2382,6 +2382,25 @@ describe("the config probe cache", () => {
     expect(probe.probes()).toBe(2);
   });
 
+  it("a config hook added to the global config after a probe is off at the first call more than 60 s later", SLOW, async () => {
+    const clock = manualClock(1_000_000);
+    const probe = counting({ clock });
+    value(await probe.git.status(repo));
+    expect(probe.probes()).toBe(1);
+    // Global config is outside the fingerprint: only the age of the stored result bounds it.
+    await plain(repo, "config", "--global", "hook.idx.command", trap("global-hook"));
+    await plain(repo, "config", "--global", "hook.idx.event", "post-index-change");
+    write(join(repo, "a.txt"), "two\n");
+    await plain(repo, "add", "-A");
+    expect(ran("global-hook"), "control run should fire the hook").toBe(true);
+    clearMarker("global-hook");
+    clock.advance(60_001);
+    write(join(repo, "a.txt"), "three\n");
+    value(await probe.git.addAll(repo));
+    expect(ran("global-hook"), "the hook must not run").toBe(false);
+    expect(probe.probes()).toBe(2);
+  });
+
   it("a config that changes while it is probed is used for that call and not stored", SLOW, async () => {
     let changes = 1;
     const probe = counting({
