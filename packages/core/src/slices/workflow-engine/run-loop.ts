@@ -2635,22 +2635,30 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       // What setup writes in a submodule folder is no agent's change, even when it differs on each run: the folders the agent left alone are recorded again after it.
       const untouched = await unchangedFolders(item.id, worktree);
       if (!untouched.ok) return stop(fail(`Cannot read the submodule folders before setup: ${untouched.error}`));
-      reportActivity(item, stepId, attempt, "tokama", commandActivity(setupCommand));
-      const setupLog = nextSetupLog(item.id, dir);
-      const setup = await runOne(runner, setupCommand, worktree.path, signal, itemPath(item.id, setupLog)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
-      if (signal.aborted) return stop(WAIT);
-      // Kept apart from the checks: it shows as the setup line of the attempt and counts as no check.
-      append(item.id, [{ type: "check_result", stepId, attempt, command: setupCommand, exitCode: setup.exitCode, passed: setup.outcome === "passed", outputFile: setupLog, durationMs: Math.max(0, Math.round(setup.durationMs)), setup: true }]);
-      const gate = await intact(ctx, worktree);
-      if (gate !== undefined) return stop(gate);
-      const setupRefs = await refsMoved(item, stepId, attempt, said);
-      if (setupRefs !== undefined) return stop(setupRefs);
-      // Before staging: a process setup left could still change the files.
-      const setupSweep = sweepProblem(item.id, setup, { stepId, attempt, during: "setup", command: setupCommand });
-      if (setupSweep !== undefined) return stop(fail(setupSweep));
-      const retaken = await retakeSubmodules(item.id, worktree, untouched.value);
-      if (!retaken.ok) return stop(fail(`Cannot read the submodule folders after setup: ${retaken.error}`));
-      if (setup.outcome !== "passed") return { setupFailed: setup };
+      let afterSetup: Result<void, string> | undefined;
+      let setupFailed: CheckResult | undefined;
+      try {
+        reportActivity(item, stepId, attempt, "tokama", commandActivity(setupCommand));
+        const setupLog = nextSetupLog(item.id, dir);
+        const setup = await runOne(runner, setupCommand, worktree.path, signal, itemPath(item.id, setupLog)).finally(() => reportActivity(item, stepId, attempt, "tokama", undefined));
+        if (signal.aborted) return stop(WAIT);
+        // Kept apart from the checks: it shows as the setup line of the attempt and counts as no check.
+        append(item.id, [{ type: "check_result", stepId, attempt, command: setupCommand, exitCode: setup.exitCode, passed: setup.outcome === "passed", outputFile: setupLog, durationMs: Math.max(0, Math.round(setup.durationMs)), setup: true }]);
+        const gate = await intact(ctx, worktree);
+        if (gate !== undefined) return stop(gate);
+        const setupRefs = await refsMoved(item, stepId, attempt, said);
+        if (setupRefs !== undefined) return stop(setupRefs);
+        // Before staging: a process setup left could still change the files.
+        const setupSweep = sweepProblem(item.id, setup, { stepId, attempt, during: "setup", command: setupCommand });
+        if (setupSweep !== undefined) return stop(fail(setupSweep));
+        if (setup.outcome !== "passed") setupFailed = setup;
+      } finally {
+        // On every exit, an early one too (Stop, an engine stop): what setup wrote in a folder the agent left alone is no agent's change, and would stop the next stage.
+        afterSetup = await retakeSubmodules(item.id, worktree, untouched.value);
+        if (!afterSetup.ok) deps.log?.(`item ${item.id}: cannot read the submodule folders after setup: ${afterSetup.error}`);
+      }
+      if (!afterSetup.ok) return stop(fail(`Cannot read the submodule folders after setup: ${afterSetup.error}`));
+      if (setupFailed !== undefined) return { setupFailed };
     }
     const tree = await stage(ctx.item.id, worktree);
     if (!tree.ok) return stop(stageFailed(ctx, tree.error.message, () => fail(`Cannot stage the changes: ${tree.error.message}`)));

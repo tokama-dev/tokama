@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { answer, BUILD_CHECKED, engine, FIXED, item, openDecision, plain, repo, setRepo, SLOW, start, useRunLoopFixture, WRONG, workflow, worktreeDir } from "./testing/run-loop-fixture.js";
+import { ItemStore } from "../items/index.js";
+import { answer, BUILD_CHECKED, clock, engine, FIXED, HOST, item, openDecision, plain, repo, setRepo, setStore, SLOW, start, tokamaHome, useRunLoopFixture, WRONG, workflow, worktreeDir } from "./testing/run-loop-fixture.js";
 import { edits, editsThenCrashes, fakeRuntime, says } from "./testing/fake-runtime.js";
 
 // Run loop: a change inside a submodule folder can never be committed, so the step fails and asks.
@@ -18,8 +19,8 @@ const STAMPING_SETUP = "sh setup-sm.sh";
 /** A check that writes a file in the submodule, as a coverage tool does, and then judges app.txt. */
 const WRITING_CHECK = { ...BUILD_CHECKED, checks: { commands: ["sh check-sm.sh"] } };
 
-/** The repo gets a submodule `sm`, committed on main: the item's worktree has the folder empty until a setup command fills it. */
-async function withSubmodule(): Promise<void> {
+/** Adds a submodule at `path` to the repo (not committed yet). */
+async function addSubmodule(path: string): Promise<void> {
   const sub = join(mkdtempSync(join(tmpdir(), "tokama-sub-")), "inventory");
   mkdirSync(sub);
   await plain(sub, "init", "-q", "-b", "main");
@@ -28,10 +29,16 @@ async function withSubmodule(): Promise<void> {
   writeFileSync(join(sub, "f.txt"), "one\n");
   await plain(sub, "add", "-A");
   await plain(sub, "commit", "-q", "-m", "sub seed");
-  await plain(repo.path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sm");
+  await plain(repo.path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, path);
+}
+
+/** The repo gets a submodule `sm`, committed on main: the item's worktree has the folder empty until a setup command fills it. */
+async function withSubmodule(): Promise<void> {
+  await addSubmodule("sm");
+  writeFileSync(join(repo.path, "hold-sm.sh"), "[ -f sm/coverage.out ] && exit 0\necho covered > sm/coverage.out\nsleep 60\n");
   writeFileSync(join(repo.path, "check-sm.sh"), "echo covered > sm/coverage.out\ngrep -q fixed app.txt || exit 3\n");
   writeFileSync(join(repo.path, "setup-sm.sh"), `${FILL}\necho $$ > sm/stamp\n`);
-  await plain(repo.path, "add", "check-sm.sh", "setup-sm.sh");
+  await plain(repo.path, "add", "check-sm.sh", "setup-sm.sh", "hold-sm.sh");
   await plain(repo.path, "commit", "-q", "-m", "add sm");
 }
 
@@ -167,5 +174,27 @@ describe("run loop: changes inside a submodule folder", () => {
     await answer(loop, id, "retry_step");
     expect(openDecision(id)?.detail).toContain("The check could not run");
     expect(openDecision(id)?.detail).not.toMatch(CHANGED);
+  });
+
+  it("an engine stop while a check runs keeps the check's file out of the agent's changes", SLOW, async () => {
+    const first = engine(fakeRuntime([edits(FIXED)]));
+    const started = await first.startItem({ workflow: workflow([{ ...BUILD_CHECKED, checks: { commands: ["sh hold-sm.sh"] } }], { setup: FILL }), repoId: repo.id, text: "Fix it" });
+    if (!started.ok) throw new Error(started.error.message);
+    const id = started.value;
+    // The check has written its file in the submodule and now waits.
+    for (let i = 0; i < 600 && !existsSync(join(repo.path, ...(item(id).worktrees[0]?.dir ?? "x").split("/"), "sm", "coverage.out")); i++) await new Promise((r) => setTimeout(r, 50));
+    await first.close();
+    setStore(ItemStore.open({ home: tokamaHome, hostId: HOST, clock }).store);
+    const second = engine(fakeRuntime([edits(FIXED)]));
+    await second.ready;
+    await answer(second, id, "retry_step");
+    expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done" } });
+  });
+
+  it("with two submodules, an edit in one still fails by name after setup took the record of the other again", SLOW, async () => {
+    await addSubmodule("sm2");
+    await plain(repo.path, "commit", "-q", "-m", "add sm2");
+    const id = await start(engine(fakeRuntime([edits({ ...FIXED, "sm2/f.txt": "edited\n" })])), workflow([BUILD_CHECKED], { setup: FILL }));
+    expect(openDecision(id)?.detail).toContain(`files changed inside submodule ${item(id).worktrees[0]!.dir}/sm2:`);
   });
 });
