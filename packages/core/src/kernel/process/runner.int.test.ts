@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -205,6 +205,13 @@ describe("process runner: command and environment", SLOW, () => {
     });
     finished(result);
     expect(lines).toEqual(["echo:one", "echo:two", "eof"]);
+  });
+
+  it("refuses stdin together with interactive, and starts nothing", async () => {
+    const marker = join(dir, "started");
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");`;
+    await expect(createProcessRunner().run({ command: { argv: node(script) }, cwd: dir, stdin: "text", interactive: () => {} })).rejects.toThrow(/stdin and interactive/);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("returns false from write once the stdin is closed", async () => {

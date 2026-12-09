@@ -32,7 +32,7 @@ import { MachineReportSchema } from "./machine.js";
 import { RepoSummarySchema, SetupSchema } from "./setup.js";
 import { MAX_WORKFLOW_ENTRIES, WorkflowDetailSchema, WorkflowEntrySchema, WorkflowFileKeySchema } from "./workflow-files.js";
 
-export const API_VERSION = 81;
+export const API_VERSION = 82;
 
 /** The first API version whose engine understands `ifIdle` in a shutdown request; an older engine stops whatever it runs. */
 export const SHUTDOWN_IF_IDLE_SINCE = 15;
@@ -650,8 +650,9 @@ export const CommandResultSchemas = {
   first_commit: z.strictObject({ commit: z.string().max(64), files: z.number().int().min(0) }),
   update_repo: z.strictObject({ repo: RepoSummarySchema }),
   remove_repo: z.null(),
-  add_connection: z.strictObject({ connection: ConnectionSchema }),
-  edit_connection: z.strictObject({ connection: ConnectionSchema }),
+  /** `warnings`: the connection is saved, and each line says what in it deserves a second look (a password in a URL stored as plain text); absent when there is none. */
+  add_connection: z.strictObject({ connection: ConnectionSchema, warnings: z.array(z.string().min(1).max(1000)).max(10).optional() }),
+  edit_connection: z.strictObject({ connection: ConnectionSchema, warnings: z.array(z.string().min(1).max(1000)).max(10).optional() }),
   remove_connection: z.null(),
   test_connection: TestConnectionResultSchema,
   set_connection_tools: z.strictObject({ connection: ConnectionSchema }),

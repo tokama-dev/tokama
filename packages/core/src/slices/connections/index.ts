@@ -19,5 +19,6 @@ export {
   type ConnectionsError,
   type ConnectionsOptions,
   type ConnectionView,
+  type SavedConnection,
   type TestOptions,
 } from "./service.js";

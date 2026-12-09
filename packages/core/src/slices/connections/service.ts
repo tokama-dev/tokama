@@ -7,13 +7,15 @@ import type { Connector, ConnectorTarget } from "../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 import { Secret, scrubSecrets, type SecretRef, type SecretStore } from "../../kernel/secrets/index.js";
 import { CONNECTION_TYPE, ConnectionIdSchema, type Connection, type ConnectionTool, type ConnectionSummary } from "../../kernel/schemas/index.js";
-import { cutText } from "../../kernel/text/index.js";
+import { cutText, scrubTokens } from "../../kernel/text/index.js";
 import {
   CONNECTIONS_FILE,
   type ConnectionEntry,
+  credentialInValueWarning,
   MAX_CONNECTIONS,
   secretKeys,
   secretLookingProblem,
+  tokamaSetsHeader,
   urlProblem,
   type SecretKind,
 } from "./format.js";
@@ -128,6 +130,14 @@ interface Checked {
   readonly keys: ReadonlyMap<string, string>;
   /** Secret name to the value to store now. */
   readonly values: ReadonlyMap<string, Secret>;
+  /** Things worth the person's attention that do not stop the save. */
+  readonly warnings: readonly string[];
+}
+
+/** A connection that was saved, and what the person should still know about it. */
+export interface SavedConnection {
+  readonly connection: ConnectionView;
+  readonly warnings: readonly string[];
 }
 
 function check(input: ConnectionInput): Result<Checked, ConnectionsError> {
@@ -145,22 +155,34 @@ function check(input: ConnectionInput): Result<Checked, ConnectionsError> {
     if (/[\r\n]/.test(value)) return invalid(`The value of '${secretName}' must be on one line.`);
     values.set(secretName, new Secret(value));
   }
+  // Checked here, before any secret is stored: a refusal later would leave the secret store changed.
+  if (kind === "header") {
+    for (const headerName of input.secretNames) if (tokamaSetsHeader(headerName)) return invalid(`Tokama sets the header '${headerName}' itself.`);
+  }
   const extras = { ...(input.account === undefined ? {} : { account: input.account }), ...(input.localAiOnly === true ? { local_ai_only: true } : {}) };
   if (input.server.transport === "stdio") {
     const command = input.server.command.trim();
     if (command === "" || /\p{Cc}/u.test(command) || command.startsWith("-")) return invalid("The command must be a program name or path on one line, not starting with '-'.");
     if (input.server.args.some((arg) => arg.includes("\0"))) return invalid("An argument must not hold a NUL character.");
     const env = input.server.env ?? {};
+    const warnings = new Set<string>();
+    for (const arg of input.server.args) {
+      const warning = credentialInValueWarning("argument", arg);
+      if (warning !== undefined) warnings.add(warning);
+    }
     for (const [envName, value] of Object.entries(env)) {
-      const problem = secretLookingProblem(envName, "The environment variable");
+      const problem = secretLookingProblem(envName, "environment variable");
       if (problem !== undefined) return invalid(problem);
       if (value.includes("\0")) return invalid(`The value of '${envName}' must not hold a NUL character.`);
       if (keys.value.has(envName)) return invalid(`'${envName}' is in env and in the list of secrets. Keep it as a secret only.`);
+      const warning = credentialInValueWarning("environment variable", value);
+      if (warning !== undefined) warnings.add(warning);
     }
     return ok({
       kind,
       keys: keys.value,
       values,
+      warnings: [...warnings],
       fields: {
         name,
         transport: "stdio",
@@ -179,6 +201,7 @@ function check(input: ConnectionInput): Result<Checked, ConnectionsError> {
     kind,
     keys: keys.value,
     values,
+    warnings: [],
     fields: { name, transport: "http", url, ...(input.secretNames.length > 0 ? { secret_headers: [...input.secretNames] } : {}), ...extras },
   });
 }
@@ -234,7 +257,7 @@ async function deleteKeys(options: ConnectionsOptions, id: string, keys: readonl
 
 // ---- use cases ----
 
-export async function addConnection(options: ConnectionsOptions, input: ConnectionInput & { readonly id: string }): Promise<Result<ConnectionView, ConnectionsError>> {
+export async function addConnection(options: ConnectionsOptions, input: ConnectionInput & { readonly id: string }): Promise<Result<SavedConnection, ConnectionsError>> {
   const id = input.id.trim();
   if (!ConnectionIdSchema.safeParse(id).success) return invalid("The id must be lowercase letters, digits and hyphens (at most 64). It is the server name an AI tool sees, and it cannot change later.");
   const checked = check(input);
@@ -264,7 +287,12 @@ export async function addConnection(options: ConnectionsOptions, input: Connecti
     await deleteKeys(options, id, [...checked.value.keys.values()]);
     return written;
   }
-  return viewById(options, id);
+  return savedView(options, id, checked.value.warnings);
+}
+
+async function savedView(options: ConnectionsOptions, id: string, warnings: readonly string[]): Promise<Result<SavedConnection, ConnectionsError>> {
+  const view = await viewById(options, id);
+  return view.ok ? ok({ connection: view.value, warnings }) : view;
 }
 
 /** The connection `id` as it is in the file now. */
@@ -283,7 +311,7 @@ function entryNode(file: ConnectionsFile, doc: ReturnType<typeof editableDocumen
   return index < 0 || list === undefined || !isMap(node) ? undefined : { index, list, map: node };
 }
 
-export async function editConnection(options: ConnectionsOptions, id: string, input: ConnectionInput): Promise<Result<ConnectionView, ConnectionsError>> {
+export async function editConnection(options: ConnectionsOptions, id: string, input: ConnectionInput): Promise<Result<SavedConnection, ConnectionsError>> {
   const checked = check(input);
   if (!checked.ok) return checked;
   const file = await readFile(options);
@@ -305,8 +333,6 @@ export async function editConnection(options: ConnectionsOptions, id: string, in
   // The store matters only when this edit stores or deletes a secret.
   const open = checked.value.values.size > 0 || dropped.length > 0 ? await storeCheck(options) : ok(undefined);
   if (!open.ok) return open;
-  const deleted = await deleteKeys(options, id, dropped);
-  if (!deleted.ok) return deleted;
   const stored = await setSecrets(options, id, checked.value, false);
   if (!stored.ok) return stored;
 
@@ -325,7 +351,9 @@ export async function editConnection(options: ConnectionsOptions, id: string, in
     await deleteKeys(options, id, [...checked.value.values.keys()].filter((name) => !before.has(name) || !sameKind).map((name) => checked.value.keys.get(name)!));
     return written;
   }
-  return viewById(options, id);
+  // The file no longer names the dropped secrets, so they go only now: a failed write keeps the old ones in use.
+  const deleted = await deleteKeys(options, id, dropped);
+  return savedView(options, id, deleted.ok ? checked.value.warnings : [...checked.value.warnings, `The connection is saved, but a secret it no longer uses could not be deleted from the OS secret store. ${deleted.error.message}`]);
 }
 
 /** Deletes the connection's secrets from the OS secret store, then its entry. A secret that cannot be deleted stops the removal: nothing is left behind unseen. */
@@ -416,7 +444,7 @@ export async function testConnection(options: TestOptions, id: string): Promise<
     else failure = listed.error.message;
   }
   // Server text is scrubbed here again, whatever the connector did: no secret value is stored or returned.
-  const clean = (text: string) => cutText(scrubSecrets(text, values), 600);
+  const clean = (text: string) => cutText(scrubTokens(scrubSecrets(text, values)), 600);
   let tools: ConnectionTool[] | undefined;
   if (listing !== undefined) {
     const named = listing.map((tool) => tool.name);
