@@ -194,6 +194,35 @@ describe("repo config, hooks and attributes never run code", () => {
     expect(entry?.head).toBe(commit);
   });
 
+  it("worktreeAdd and worktreeAddDetached work in a repo with an active submodule and submodule.recurse=true", SLOW, async () => {
+    const sub = join(root, "sub");
+    mkdirSync(sub);
+    await plain(sub, "init", "-q", "-b", "main");
+    await plain(sub, "config", "user.name", "Test");
+    await plain(sub, "config", "user.email", "test@example.com");
+    write(join(sub, "s.txt"), "s\n");
+    await plain(sub, "add", "-A");
+    await plain(sub, "commit", "-q", "-m", "sub seed");
+    await plain(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+    await plain(repo, "commit", "-q", "-m", "add sub");
+    // In this repo's own config only: HOME is empty and the system config is off.
+    await plain(repo, "config", "submodule.recurse", "true");
+    const commit = (await plain(repo, "rev-parse", "HEAD")).trim();
+    value(await git.worktreeAdd(repo, join(root, "wt"), "hardened", "main"));
+    expect(existsSync(join(root, "wt", "a.txt"))).toBe(true);
+    expect(existsSync(join(root, "wt", "sub", "s.txt"))).toBe(false);
+    value(await git.worktreeAddDetached(repo, join(root, "wt-detached"), commit));
+    expect(existsSync(join(root, "wt-detached", "a.txt"))).toBe(true);
+    expect(existsSync(join(root, "wt-detached", "sub", "s.txt"))).toBe(false);
+  });
+
+  it("hasIndex is false for a worktree added with no checkout and true after its checkout", SLOW, async () => {
+    await plain(repo, "worktree", "add", "-q", "--no-checkout", "-b", "half", join(root, "wt"), "main");
+    expect(value(await git.hasIndex(join(root, "wt")))).toBe(false);
+    await plain(join(root, "wt"), "reset", "-q", "--hard");
+    expect(value(await git.hasIndex(join(root, "wt")))).toBe(true);
+  });
+
   it("worktreeAddDetached refuses option-like and short arguments", SLOW, async () => {
     const commit = (await plain(repo, "rev-parse", "HEAD")).trim();
     const wt = join(root, "wt");

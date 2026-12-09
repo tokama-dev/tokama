@@ -131,6 +131,42 @@ describe("createWorktree", () => {
     expect(value(await findItemWorktree(git, repo, ITEM_B))).toBeUndefined();
   });
 
+  it("starts an item in a repo with an active submodule and submodule.recurse=true", SLOW, async () => {
+    const sub = join(root, "sub");
+    mkdirSync(sub);
+    await plain(sub, "init", "-q", "-b", "main");
+    await plain(sub, "config", "user.name", "Test");
+    await plain(sub, "config", "user.email", "test@example.com");
+    writeFileSync(join(sub, "s.txt"), "s\n");
+    await plain(sub, "add", "-A");
+    await plain(sub, "commit", "-q", "-m", "sub seed");
+    await plain(repo.path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+    await plain(repo.path, "commit", "-q", "-m", "add sub");
+    await plain(repo.path, "config", "submodule.recurse", "true");
+    const created = value(await createWorktree(git, repo, ITEM_A));
+    expect(readFileSync(join(worktreePath(repo.path, created), "a.txt"), "utf8")).toBe("one\n");
+  });
+
+  it("removes a start that stopped before its checkout, so the next start makes the worktree again with the push block", SLOW, async () => {
+    await plain(repo.path, "remote", "add", "origin", "https://example.com/northwind/orders-api.git");
+    const path = join(repo.path, ".tokama", "wt", shortItemId(ITEM_A));
+    await plain(repo.path, "worktree", "add", "-q", "--no-checkout", "-b", "tokama/0b9f12ab", path, "main");
+    expect(await findItemWorktree(git, repo, ITEM_A)).toEqual({ ok: true, value: undefined });
+    expect(await plain(repo.path, "worktree", "list", "--porcelain")).not.toContain("0b9f12ab");
+    expect(await plain(repo.path, "branch", "--list", "tokama/0b9f12ab")).toBe("");
+    const created = value(await createWorktree(git, repo, ITEM_A));
+    expect(existsSync(join(worktreePath(repo.path, created), "a.txt"))).toBe(true);
+    expect(await plain(worktreePath(repo.path, created), "config", "--get", "remote.origin.pushurl")).not.toBe("");
+  });
+
+  it("treats a registered worktree whose folder is gone as one with no checkout", SLOW, async () => {
+    const path = join(repo.path, ".tokama", "wt", shortItemId(ITEM_A));
+    await plain(repo.path, "worktree", "add", "-q", "--no-checkout", "-b", "tokama/0b9f12ab", path, "main");
+    rmSync(path, { recursive: true });
+    expect(await findItemWorktree(git, repo, ITEM_A)).toEqual({ ok: true, value: undefined });
+    expect(await plain(repo.path, "branch", "--list", "tokama/0b9f12ab")).toBe("");
+  });
+
   describe("a worktree folder that is a link", () => {
     let outside: string;
     beforeEach(() => {

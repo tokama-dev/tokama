@@ -505,6 +505,11 @@ export interface Git {
    */
   blockPush(repo: string, worktree: string): Promise<GitResult<void>>;
   /**
+   * Whether the worktree has an index file. `worktreeAdd` writes it last, in its checkout, so a worktree
+   * without one is a start that stopped before the checkout (and maybe before the push block).
+   */
+  hasIndex(worktree: string): Promise<GitResult<boolean>>;
+  /**
    * `worktree add --no-checkout --detach <path> <commit>`, then `reset --hard` inside the new
    * worktree, as `worktreeAdd` does; no branch is made. `commit` is a full object id.
    */
@@ -1205,7 +1210,8 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     },
     async restoreTree(repo, current, wanted) {
       const readCurrent = ["read-tree", current];
-      const reset = ["read-tree", "--reset", "-u", wanted];
+      // No submodule recursion: with `submodule.recurse=true` git would try to reset a submodule that is not populated in the worktree.
+      const reset = ["read-tree", "--reset", "-u", "--no-recurse-submodules", wanted];
       const refused = refuseOption(readCurrent, current) ?? refuseOption(reset, wanted);
       if (refused !== undefined) return refused;
       const dir = await mkdtemp(join(tmpdir(), "tokama-restore-"));
@@ -1507,8 +1513,14 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
         const prepared = await beforeCheckout();
         if (!prepared.ok) return prepared;
       }
-      // The checkout runs in the new worktree, with overrides for the config it sees.
-      return map(git(path, ["reset", "-q", "--hard"]), none);
+      // The checkout runs in the new worktree, with overrides for the config it sees. Like `worktree add`, it does not recurse into
+      // submodules: with `submodule.recurse=true` a bare `reset --hard` fails on a submodule that is not populated.
+      return map(git(path, ["reset", "-q", "--hard", "--no-recurse-submodules"]), none);
+    },
+    async hasIndex(worktree) {
+      const index = await git(worktree, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+      if (!index.ok) return index;
+      return ok(await lstat(index.value.trim()).then(() => true, () => false));
     },
     async blockPush(repo, worktree) {
       const remotes = await git(repo, ["remote"]);
@@ -1626,8 +1638,8 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       if (!/^[0-9a-f]{40,64}$/.test(commit)) return err({ reason: "invalid-argument", args, exitCode: null, message: `refused commit: ${JSON.stringify(commit)}` });
       const added = await git(repo, args);
       if (!added.ok) return added;
-      // The checkout runs in the new worktree, with overrides for the config it sees.
-      return map(git(path, ["reset", "-q", "--hard"]), none);
+      // The checkout runs in the new worktree, with overrides for the config it sees; no submodule recursion, as in `worktreeAdd`.
+      return map(git(path, ["reset", "-q", "--hard", "--no-recurse-submodules"]), none);
     },
     async worktreeRemove(repo, path, removeOptions = {}) {
       const args = ["worktree", "remove", "--force", "--", path];
