@@ -58,14 +58,39 @@ export function secretKeys(kind: SecretKind, names: readonly string[]): Result<R
 const shown = (text: string): string => text.replace(/[^\x20-\x7e]/g, "?").slice(0, 60);
 
 // Names that say a value is a secret. Such a value must be a secret name (its value goes to the OS secret store), never a plain value in the file.
-const SECRET_LOOKING = /(^|[_-])(secret|token|passw(or)?d|pwd|credentials?|api[_-]?key|access[_-]?key|private[_-]?key|auth|authorization|bearer|cookie|session)([_-]|$)|[_-]key$/i;
+// `passw(or)?d` matches inside a name (`PGPASSWORD`). A connection string (`DATABASE_URL`) and a personal access token (`GITHUB_PAT`) hold a credential too.
+const SECRET_LOOKING =
+  /passw(or)?d|(^|[_-])(secret|token|pwd|credentials?|api[_-]?key|access[_-]?key|private[_-]?key|auth|authorization|bearer|cookie|session|pat|dsn)([_-]|$)|[_-]key$|(database|db|redis|mongo(db)?|postgres(ql)?|mysql|amqp|broker)[_-]?(url|uri|dsn|conn(ection)?([_-]?string)?)$/i;
 
-/** Why a plain environment variable or query parameter of this name is refused, or undefined. */
-export function secretLookingProblem(name: string, where: string): string | undefined {
-  return SECRET_LOOKING.test(name) ? `${where} '${shown(name)}' looks like a secret. List it as a secret so its value goes to the OS secret store, not into connections.yaml.` : undefined;
+/**
+ * Why a plain environment variable or query parameter of this name is refused, or undefined. A
+ * variable can be listed as a secret; a URL parameter cannot, so its message says what to do instead.
+ */
+export function secretLookingProblem(name: string, where: "environment variable" | "URL parameter"): string | undefined {
+  if (!SECRET_LOOKING.test(name)) return undefined;
+  return where === "environment variable"
+    ? `The environment variable '${shown(name)}' looks like a secret. List it as a secret so its value goes to the OS secret store, not into connections.yaml.`
+    : `The URL parameter '${shown(name)}' looks like a secret, and the URL is stored as plain text. Take the value out of the URL: send it as a header and list that header as a secret.`;
+}
+
+// `scheme://user:password@host`: a credential inside a value that is stored as plain text.
+const URL_WITH_CREDENTIALS = /[a-z][a-z0-9+.-]*:\/\/[^\s/?#@:]+:[^\s/?#@]+@/i;
+
+/**
+ * A warning (not a refusal: the value may be a sample or a local test) when an argument or an
+ * environment variable holds a password inside a URL.
+ */
+export function credentialInValueWarning(field: "argument" | "environment variable", value: string): string | undefined {
+  if (!URL_WITH_CREDENTIALS.test(value)) return undefined;
+  return field === "argument"
+    ? "An argument holds a user name and password in a URL. It is saved as plain text in connections.yaml, and any user of this computer can read it in the process list. Put the password in a secret environment variable instead."
+    : "An environment variable holds a user name and password in a URL. It is saved as plain text in connections.yaml. List the variable as a secret instead.";
 }
 
 const HEADERS_TOKAMA_SETS = new Set(["host", "content-type", "content-length", "accept", "connection", "transfer-encoding", "upgrade", "mcp-session-id", "mcp-protocol-version"]);
+
+/** Whether Tokama sets the header itself, so it cannot be a secret header. */
+export const tokamaSetsHeader = (name: string): boolean => HEADERS_TOKAMA_SETS.has(name.toLowerCase());
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -82,7 +107,7 @@ export function urlProblem(text: string): string | undefined {
   }
   if (url.username !== "" || url.password !== "") return "The URL must not hold a user name or password. List the secret as a header.";
   for (const name of url.searchParams.keys()) {
-    const problem = secretLookingProblem(name, "The URL parameter");
+    const problem = secretLookingProblem(name, "URL parameter");
     if (problem !== undefined) return problem;
   }
   return undefined;
@@ -147,7 +172,7 @@ function entryProblems(entry: Entry): { field: string; message: string }[] {
   const found: { field: string; message: string }[] = [];
   if (entry.transport === "stdio") {
     for (const name of Object.keys(entry.env ?? {})) {
-      const problem = secretLookingProblem(name, "The environment variable");
+      const problem = secretLookingProblem(name, "environment variable");
       if (problem !== undefined) found.push({ field: "env", message: problem });
     }
     const keys = secretKeys("env", entry.secret_env ?? []);
@@ -158,7 +183,7 @@ function entryProblems(entry: Entry): { field: string; message: string }[] {
     if (problem !== undefined) found.push({ field: "url", message: problem });
     const keys = secretKeys("header", entry.secret_headers ?? []);
     if (!keys.ok) found.push({ field: "secret_headers", message: keys.error });
-    for (const name of entry.secret_headers ?? []) if (HEADERS_TOKAMA_SETS.has(name.toLowerCase())) found.push({ field: "secret_headers", message: `Tokama sets the header '${name}' itself.` });
+    for (const name of entry.secret_headers ?? []) if (tokamaSetsHeader(name)) found.push({ field: "secret_headers", message: `Tokama sets the header '${name}' itself.` });
   }
   const names = new Set((entry.tools ?? []).map((tool) => tool.name));
   if (names.size !== (entry.tools ?? []).length) found.push({ field: "tools", message: "a tool is listed twice" });

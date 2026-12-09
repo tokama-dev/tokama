@@ -372,6 +372,25 @@ describe("add", () => {
     ].map((command) => JSON.parse(JSON.stringify(command))));
   });
 
+  it("shows what the engine warns about after the save, and keeps the connection", async () => {
+    const store = { list: [] as Connection[] };
+    const added = connection({ id: "orders-pg", name: "Orders", transport: { kind: "stdio", command: "orders-mcp", args: ["postgresql://app:example@db.local/orders"], env: {}, secretEnv: [] } });
+    const warning = "An argument holds a user name and password in a URL. It is saved as plain text.";
+    const fake = open(store, (command) => {
+      if (command["type"] === "add_connection") {
+        store.list = [added];
+        return { ok: true, data: { connection: added, warnings: [warning] } };
+      }
+      return { ok: true, data: { connection: added, gone: [] } };
+    });
+    await render(fake);
+    await click(button("Add a connection"));
+    await type($$("input").find((el) => el.getAttribute("type") === "text" && el.getAttribute("placeholder") === "e.g. Logs · prod") as HTMLInputElement, "Orders");
+    await type(byLabel("Command"), "orders-mcp postgresql://app:example@db.local/orders");
+    await click(button("Save and test"));
+    expect(document.body.textContent).toContain(warning);
+  });
+
   it("sends a secret once, from a password field, and keeps no trace of it", async () => {
     const MARKER = "marker-7f3a91c2-do-not-keep";
     const store = { list: [] as Connection[] };

@@ -115,14 +115,16 @@ export class ConnectionsEngine {
       return { name, server, secretNames, secrets, account, localAiOnly };
     };
     let viewed: Result<ConnectionView, ConnectionsError> | undefined;
+    let warnings: readonly string[] = [];
     let data: unknown;
     switch (command.type) {
       case "add_connection":
-        viewed = await this.exclusive(() => addConnection(slice, { id, ...input() }));
+      case "edit_connection": {
+        const saved = await this.exclusive(() => (command.type === "add_connection" ? addConnection(slice, { id, ...input() }) : editConnection(slice, id, input())));
+        viewed = saved.ok ? { ok: true, value: saved.value.connection } : saved;
+        if (saved.ok) warnings = saved.value.warnings;
         break;
-      case "edit_connection":
-        viewed = await this.exclusive(() => editConnection(slice, id, input()));
-        break;
+      }
       case "set_connection_tools":
         viewed = await this.exclusive(() => setConnectionTools(slice, id, command.ticked));
         break;
@@ -146,7 +148,7 @@ export class ConnectionsEngine {
     }
     if (viewed !== undefined) {
       if (!viewed.ok) return failed(viewed.error);
-      data = { connection: await this.withUsedBy(viewed.value) };
+      data = { connection: await this.withUsedBy(viewed.value), ...(warnings.length > 0 ? { warnings } : {}) };
     }
     this.options.log(`${{ add_connection: "added", edit_connection: "edited", remove_connection: "removed", test_connection: "tested", set_connection_tools: "ticked tools of" }[command.type]} connection ${id}`);
     await this.options.changed();

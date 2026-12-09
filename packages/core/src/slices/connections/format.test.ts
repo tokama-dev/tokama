@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ConnectionIdSchema } from "../../kernel/schemas/index.js";
 import { parseConnections } from "./file.js";
-import { secretKey, secretKeys } from "./format.js";
+import { credentialInValueWarning, secretKey, secretKeys, secretLookingProblem } from "./format.js";
 import { applyListing, checkTicks } from "./ticks.js";
 
 describe("secretKey", () => {
@@ -18,6 +18,33 @@ describe("secretKey", () => {
     expect(secretKeys("env", ["_PRIVATE"]).ok).toBe(false);
     expect(secretKeys("env", ["BAD-NAME"]).ok).toBe(false);
     expect(secretKeys("header", ["Bad_Name"]).ok).toBe(false);
+  });
+});
+
+describe("secretLookingProblem", () => {
+  it.each(["PGPASSWORD", "MYSQL_PWD", "DATABASE_URL", "REDIS_URL", "MONGODB_URI", "GITHUB_PAT", "API_KEY", "AUTH_TOKEN"])("refuses %s as a plain variable", (name) => {
+    expect(secretLookingProblem(name, "environment variable")).toContain("List it as a secret");
+  });
+
+  it.each(["LOG_LEVEL", "PGSSLMODE", "PGHOST", "PATH", "PATTERN", "HOME_URL", "TOKENIZERS_PARALLELISM"])("lets %s pass", (name) => {
+    expect(secretLookingProblem(name, "environment variable")).toBeUndefined();
+  });
+
+  it("does not tell a URL parameter to be listed as a secret, which a URL cannot do", () => {
+    const problem = secretLookingProblem("api_key", "URL parameter");
+    expect(problem).toContain("'api_key'");
+    expect(problem).not.toContain("List it as a secret");
+    expect(problem).toContain("header");
+  });
+});
+
+describe("credentialInValueWarning", () => {
+  it.each(["postgresql://app:example@db.local/orders", "https://app:example@orders.local/x", "amqp://u:p@broker.local:5672"])("warns for %s", (value) => {
+    expect(credentialInValueWarning("argument", value)).toBeDefined();
+  });
+
+  it.each(["postgresql://db.local/orders", "https://orders.local/x?next=a@b", "app:example@db.local", "https://orders.local:8080/a@b"])("is quiet for %s", (value) => {
+    expect(credentialInValueWarning("argument", value)).toBeUndefined();
   });
 });
 

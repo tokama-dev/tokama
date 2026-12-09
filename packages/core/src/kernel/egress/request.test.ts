@@ -1,7 +1,7 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { postJson } from "./request.js";
+import { postJson, sendDelete } from "./request.js";
 
 interface Received {
   readonly path: string | undefined;
@@ -103,5 +103,23 @@ describe("postJson", () => {
     const failing = (() => Promise.reject(new Error("boom k1-secret"))) as typeof fetch;
     const result = await post(new URL("https://mcp.example.com/mcp"), { fetch: failing, headers: { "x-api-key": "k1-secret" } });
     expect(result).toEqual({ ok: false, error: { kind: "network" } });
+  });
+});
+
+describe("sendDelete", () => {
+  it("sends DELETE with the headers and no body, and returns the status", async () => {
+    const { url, received } = await serve(() => ({ status: 204 }));
+    expect(await sendDelete({ url, headers: { "mcp-session-id": "s1" }, timeoutMs: 10_000 })).toBe(204);
+    expect(received).toHaveLength(1);
+    expect(received[0]?.headers).toMatchObject({ "mcp-session-id": "s1" });
+    expect(received[0]?.body).toBe("");
+  });
+
+  it("returns undefined for an address that is not allowed, a server that does not answer, and a network failure", async () => {
+    expect(await sendDelete({ url: new URL("http://mcp.example.com/mcp"), headers: {}, timeoutMs: 1000 })).toBeUndefined();
+    const { url } = await serve(() => undefined);
+    expect(await sendDelete({ url, headers: {}, timeoutMs: 50 })).toBeUndefined();
+    const failing = (() => Promise.reject(new Error("boom"))) as typeof fetch;
+    expect(await sendDelete({ url: new URL("https://mcp.example.com/mcp"), headers: {}, timeoutMs: 1000, fetch: failing })).toBeUndefined();
   });
 });

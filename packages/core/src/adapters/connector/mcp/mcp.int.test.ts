@@ -137,12 +137,17 @@ afterEach(async () => {
 });
 
 /** A fake MCP server over http on the loopback address. `handle` may answer a request itself. */
-async function serve(options: { handle?: (request: Seen, response: ServerResponse) => boolean; sse?: boolean } = {}): Promise<{ url: string; seen: Seen[] }> {
+async function serve(options: { handle?: (request: Seen, response: ServerResponse) => boolean; sse?: boolean; deleteStatus?: number } = {}): Promise<{ url: string; seen: Seen[]; deleted: IncomingMessage["headers"][] }> {
   const seen: Seen[] = [];
+  const deleted: IncomingMessage["headers"][] = [];
   server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
+      if (request.method === "DELETE") {
+        deleted.push(request.headers);
+        return void response.writeHead(options.deleteStatus ?? 204).end();
+      }
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Seen["body"];
       const item = { headers: request.headers, body };
       seen.push(item);
@@ -160,7 +165,7 @@ async function serve(options: { handle?: (request: Seen, response: ServerRespons
     });
   });
   await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, seen };
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, seen, deleted };
 }
 const http = (url: string, secrets: Record<string, Secret> = {}): Connector => connect({ transport: "http", url, secrets });
 
@@ -175,6 +180,49 @@ describe("mcp over http", () => {
     expect(seen[2]?.headers["mcp-session-id"]).toBe("s1");
     expect(seen[2]?.headers["mcp-protocol-version"]).toBe("2025-06-18");
     expect((await connector.callTool("query", {}, live())).ok).toBe(true);
+  });
+
+  it("ends the session with DELETE, with the session id and the secret header", SLOW, async () => {
+    const { url, deleted } = await serve();
+    expect((await http(url, { "X-Api-Key": new Secret(MARKER) }).listTools(live())).ok).toBe(true);
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0]).toMatchObject({ "mcp-session-id": "s1", "mcp-protocol-version": "2025-06-18", "x-api-key": MARKER });
+  });
+
+  it("does not mind a server that refuses DELETE (405), and sends none when the server gave no session id", SLOW, async () => {
+    const refusing = await serve({ deleteStatus: 405 });
+    expect((await http(refusing.url).listTools(live())).ok).toBe(true);
+    expect(refusing.deleted).toHaveLength(1);
+    const { url, deleted } = await serve({
+      handle: (request, response) => {
+        const result = request.body.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {} } : { tools: [] };
+        if (request.body.id === undefined) return response.writeHead(202).end(), true;
+        return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: request.body.id, result })), true;
+      },
+    });
+    expect((await http(url).listTools(live())).ok).toBe(true);
+    expect(deleted).toHaveLength(0);
+  });
+
+  it("keeps the server's own error message, with the secret hidden", SLOW, async () => {
+    const { url } = await serve({
+      handle: (request, response) =>
+        request.body.method === "tools/list"
+          ? (response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: request.body.id, error: { code: -32000, message: `Database orders-db is down (key ${MARKER})` } })), true)
+          : false,
+    });
+    const listed = await http(url, { "X-Api-Key": new Secret(MARKER) }).listTools(live());
+    expect(listed).toMatchObject({ ok: false, error: { reason: "failed" } });
+    const message = !listed.ok ? listed.error.message : "";
+    expect(message).toContain("Database orders-db is down");
+    expect(message).not.toContain(MARKER);
+  });
+
+  it("explains a redirect instead of calling it not MCP", SLOW, async () => {
+    const { url } = await serve({ handle: (_request, response) => (response.writeHead(307, { location: "https://mcp.example.com/mcp" }).end(), true) });
+    const listed = await http(url).listTools(live());
+    expect(listed).toMatchObject({ ok: false, error: { reason: "failed" } });
+    expect(!listed.ok && listed.error.message).toMatch(/HTTP 307.*another address.*does not follow redirects/);
   });
 
   it("reads an answer that comes as an event stream the server leaves open", SLOW, async () => {
@@ -202,6 +250,7 @@ describe("mcp over http", () => {
     const { url } = await serve({ handle: () => true });
     const listed = await connect({ transport: "http", url, secrets: {} }, { listTimeoutMs: 500 }).listTools(live());
     expect(listed).toMatchObject({ ok: false, error: { reason: "timed_out" } });
+    expect(!listed.ok && listed.error.message).toContain("(500 ms)");
   });
 
   it("refuses plain http to another computer, and says an address that does not answer is unreachable", SLOW, async () => {

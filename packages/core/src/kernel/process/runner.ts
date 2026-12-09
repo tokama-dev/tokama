@@ -222,6 +222,8 @@ export function createProcessRunner(options: RunnerOptions = {}): ProcessRunner 
 
   return {
     run(request) {
+      // Both would write to one stdin, and the second writer's text could land inside the first's.
+      if (request.stdin !== undefined && request.interactive !== undefined) return Promise.reject(new TypeError("stdin and interactive cannot be used together"));
       if (request.signal?.aborted) {
         return Promise.resolve({ kind: "not-started", reason: "aborted", message: "aborted before start" });
       }

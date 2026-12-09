@@ -1,11 +1,14 @@
 // An MCP server reached by a URL (streamable HTTP). Every request goes through kernel/egress, which
 // allows HTTPS (plain HTTP to this computer only), follows no redirect, and caps the reply.
 import { type Clock, systemClock } from "../../../kernel/clock/index.js";
-import { postJson, type RequestFailure, type RequestReply } from "../../../kernel/egress/index.js";
+import { postJson, sendDelete, type RequestFailure, type RequestReply } from "../../../kernel/egress/index.js";
 import type { ConnectorError } from "../../../kernel/ports/index.js";
 import { err, ok, type Result } from "../../../kernel/result/index.js";
 import type { Secret } from "../../../kernel/secrets/index.js";
-import { fault, MAX_MESSAGE_BYTES, parseMessage, type Message } from "./protocol.js";
+import { fault, MAX_MESSAGE_BYTES, parseMessage, plain, type Message } from "./protocol.js";
+
+/** How long ending the session may take. */
+const END_SESSION_MS = 3_000;
 import type { Rpc } from "./session.js";
 
 export interface HttpServer {
@@ -22,10 +25,13 @@ export interface HttpOptions {
   readonly fetch?: typeof fetch;
 }
 
-const failure = (problem: RequestFailure): ConnectorError => {
+/** The wait in words, as the person set it: a test that ends after 500 ms must not say 20 seconds. */
+const waited = (timeoutMs: number): string => (timeoutMs < 1000 ? `${timeoutMs} ms` : `${Math.round(timeoutMs / 1000)} seconds`);
+
+const failure = (problem: RequestFailure, timeoutMs: number): ConnectorError => {
   switch (problem.kind) {
     case "timeout":
-      return fault("timed_out", "The server did not answer in time (20 seconds).");
+      return fault("timed_out", `The server did not answer in time (${waited(timeoutMs)}).`);
     case "aborted":
       return fault("aborted", "The test was stopped.");
     case "too_large":
@@ -55,7 +61,7 @@ function eventMessages(text: string): Message[] {
 
 const answers = (id: number) => (text: string): boolean => eventMessages(text).some((message) => message.id === id && message.method === undefined);
 
-/** Runs `work` against the server. There is nothing to end afterwards: each request stands alone. */
+/** Runs `work` against the server, then ends the session it opened (with `DELETE`), if the server gave it an id. */
 export async function withHttp<T>(server: HttpServer, options: HttpOptions, work: (rpc: Rpc) => Promise<Result<T, ConnectorError>>): Promise<Result<T, ConnectorError>> {
   const clock = options.clock ?? systemClock;
   const stop = new AbortController();
@@ -65,6 +71,7 @@ export async function withHttp<T>(server: HttpServer, options: HttpOptions, work
     stop.abort();
   }, options.timeoutMs);
   const signal = AbortSignal.any([options.signal, stop.signal]);
+  const secretValues = Object.values(server.secrets);
   const secretHeaders = Object.fromEntries(Object.entries(server.secrets).map(([name, secret]) => [name, secret.reveal()]));
   let sessionId: string | undefined;
   let version: string | undefined;
@@ -87,8 +94,11 @@ export async function withHttp<T>(server: HttpServer, options: HttpOptions, work
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
       ...(id === undefined ? {} : { done: answers(id) }),
     });
-    if (!sent.ok) return err(timedOut ? fault("timed_out", "The server did not answer in time (20 seconds).") : failure(sent.error));
+    if (!sent.ok) return err(timedOut ? failure({ kind: "timeout" }, options.timeoutMs) : failure(sent.error, options.timeoutMs));
     const reply = sent.value;
+    if (reply.status >= 300 && reply.status < 400) {
+      return err(fault("failed", `The server answered HTTP ${reply.status}, which sends the request to another address. Tokama does not follow redirects: use the address the server redirects to as the URL.`));
+    }
     if (reply.status === 401 && reply.authenticate?.includes("resource_metadata") === true) {
       return err(fault("needs_browser_sign_in", "This server needs a browser sign-in, which Tokama does not support yet."));
     }
@@ -107,7 +117,7 @@ export async function withHttp<T>(server: HttpServer, options: HttpOptions, work
       if (!messages.ok) return messages;
       const answer = messages.value.find((message) => message.id === id && message.method === undefined);
       if (answer === undefined) return err(fault("not_mcp", "The server did not answer the request."));
-      if (answer.error !== undefined) return err(fault("failed", "The server answered with an error."));
+      if (answer.error !== undefined) return err(fault("failed", `The server answered with an error: ${plain(answer.error.message ?? "no message", 300, secretValues)}`));
       return ok(answer.result);
     },
     notify: async (method, params) => {
@@ -122,6 +132,16 @@ export async function withHttp<T>(server: HttpServer, options: HttpOptions, work
     return await work(rpc);
   } finally {
     clock.clearTimeout(timer);
+    // The server may keep the session until it is ended. Best effort: the answer is already known, and a server that refuses (405) or does not answer changes nothing.
+    if (sessionId !== undefined) {
+      await sendDelete({
+        url: new URL(server.url),
+        headers: { ...secretHeaders, "mcp-session-id": sessionId, ...(version === undefined ? {} : { "mcp-protocol-version": version }) },
+        timeoutMs: END_SESSION_MS,
+        clock,
+        ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+      });
+    }
   }
 }
 
