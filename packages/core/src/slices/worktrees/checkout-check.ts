@@ -4,7 +4,7 @@
 // the files while the commit and the branch stay right. Tokama only reports it.
 import { createReadStream } from "node:fs";
 import { lstat, readFile, readlink, realpath } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { blobHasher, type CrlfConfig, type Git } from "../../kernel/git/index.js";
 import { err, ok, type Result } from "../../kernel/result/index.js";
 
@@ -19,18 +19,22 @@ const MIXED_FILES = 20;
 const MIXED_BYTES = 8 * 1024 * 1024;
 
 /**
- * True when `file` (absolute) is one of `paths` (relative to the repo), also through links in either path. Names are compared in
- * lower case, as a case-insensitive file system holds one file under both; a false match only removes an excuse.
+ * True when one of `files` (absolute) is one of `paths` (relative to the repo), or lies under one (a changed link on the way to it),
+ * also through links in either path. Names are compared in lower case, as a case-insensitive file system holds one file under both;
+ * a false match only removes an excuse.
  */
-async function changesFile(repoPath: string, file: string | undefined, paths: readonly string[]): Promise<boolean> {
-  if (file === undefined) return false;
+async function changesFile(repoPath: string, files: readonly (string | undefined)[], paths: readonly string[]): Promise<boolean> {
   const real = async (path: string) => realpath(path).catch(() => path);
-  const wanted = new Set([file, await real(file)].map((path) => path.toLowerCase()));
+  const wanted: string[] = [];
+  for (const file of files) if (file !== undefined) wanted.push(file.toLowerCase(), (await real(file)).toLowerCase());
+  if (wanted.length === 0) return false;
   const roots = [repoPath, await real(repoPath)];
   for (const path of paths) {
     for (const root of roots) {
       const full = join(root, path);
-      if (wanted.has(full.toLowerCase()) || wanted.has((await real(full)).toLowerCase())) return true;
+      for (const changed of [full, await real(full)].map((name) => name.toLowerCase())) {
+        if (wanted.some((name) => name === changed || name.startsWith(changed + sep))) return true;
+      }
     }
   }
   return false;
@@ -100,14 +104,14 @@ const withCrlf = (blob: Buffer): Buffer => Buffer.from(blob.toString("latin1").r
  * - a file that skipped the Node hash and is byte-equal to its blob (git writes a blob with CRLF unchanged) is equal.
  * When most files differ in Node only because of a conversion, the files after the first few go to `git hash-object` unhashed.
  * `config` is what `Git.crlfFromConfig` said before the merge wrote the checkout (the config can include a tracked file the merge
- * rewrites); the default gives no config excuse. With `null` (the read failed), or when `core.attributesFile` names a file the merge
- * changed (git then used other attributes at staging than at checkout), there is no line-end excuse at all.
+ * rewrites); the default gives no config excuse. With `null` (the read failed), or when the attributes file, a config file or an included
+ * file is one the merge changed (git then used other attributes at staging than at checkout), there is no line-end excuse at all.
  * A file that cannot be read is listed apart, not thrown: the merge is done when this runs.
  */
-export async function differingFiles(git: Git, repoPath: string, from: string, to: string, config: CrlfConfig | null = { crlf: false, attributesFile: undefined }): Promise<Result<CheckoutCheck, string>> {
+export async function differingFiles(git: Git, repoPath: string, from: string, to: string, config: CrlfConfig | null = { crlf: false, attributesFile: undefined, included: [] }): Promise<Result<CheckoutCheck, string>> {
   const listed = await git.diffTreeRaw(repoPath, from, to);
   if (!listed.ok) return err(listed.error.message);
-  const excuseAllowed = config !== null && !(await changesFile(repoPath, config.attributesFile, listed.value.map((change) => change.path)));
+  const excuseAllowed = config !== null && !(await changesFile(repoPath, [config.attributesFile, ...config.included],listed.value.map((change) => change.path)));
   const crlfByConfig = excuseAllowed && config.crlf;
   const differ: Entry[] = [];
   const unreadable: string[] = [];
