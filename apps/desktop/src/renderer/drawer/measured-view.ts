@@ -45,10 +45,10 @@ export function checkedRow(item: Pick<ItemRecord, "steps" | "repoIds">, decision
 }
 
 /** The Changed row: files and lines, what kinds of files, and that nothing is committed yet. */
-function changedRow(item: Pick<ItemRecord, "change">): ResultRow | undefined {
+function changedRow(item: Pick<ItemRecord, "change"> & Partial<Pick<ItemRecord, "commitsNothing">>): ResultRow | undefined {
   const { change } = item;
   if (change === undefined) return undefined;
-  return { key: "changed", label: "Changed", text: [changeText(change), ...touchesText(change), "nothing committed yet"].join(" · ") };
+  return { key: "changed", label: "Changed", text: [changeText(change), ...touchesText(change), item.commitsNothing === true ? "this workflow commits nothing" : "nothing committed yet"].join(" · ") };
 }
 
 /** The Reviewed row, when the workflow has a review step: the Risk row already says "no review step" when it has none. */
@@ -57,6 +57,7 @@ function reviewerRow(item: Pick<ItemRecord, "steps"> & Partial<Pick<ItemRecord, 
 }
 
 /** The rows of "Tokama measured" on a commit approval. */
-export function measuredRows(item: Pick<ItemRecord, "steps" | "change" | "risk" | "repoIds"> & Partial<Pick<ItemRecord, "notes">>, decision: Pick<Decision, "stepIndex" | "setupFailed" | "checked" | "laterChecks">, setup?: Setup): ResultRow[] {
-  return [checkedRow(item, decision, setup), reviewerRow(item, setup), changedRow(item), riskRow(item, setup)].filter((row) => row !== undefined);
+export function measuredRows(item: Pick<ItemRecord, "steps" | "change" | "risk" | "repoIds"> & Partial<Pick<ItemRecord, "notes" | "commitsNothing">>, decision: Pick<Decision, "stepIndex" | "setupFailed" | "checked" | "laterChecks">, setup?: Setup): ResultRow[] {
+  // A workflow that commits nothing runs no checks before a commit: no Checks row warns about one.
+  return [item.commitsNothing === true ? undefined : checkedRow(item, decision, setup), reviewerRow(item, setup), changedRow(item), riskRow(item, setup)].filter((row) => row !== undefined);
 }

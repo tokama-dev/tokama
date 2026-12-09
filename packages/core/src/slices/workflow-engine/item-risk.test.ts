@@ -7,7 +7,9 @@ const OTHER = "b".repeat(40);
 const CHANGE: ChangeSummary = { files: 3, added: 40, removed: 8 };
 
 type Def = { id: string; doneWhen: string; agentId: string; maxAttempts: number };
-const workflow = (...defs: Def[]) => ({ steps: defs }) as unknown as WorkflowRecord;
+const workflow = (...defs: Def[]) => ({ uses: { repos: { picked: "edit" } }, finish: ["commit"], steps: defs }) as unknown as WorkflowRecord;
+/** The same workflow with `finish:` as given and the repo it edits: one that lists no commit commits nothing. */
+const finishing = (finish: string[], ...defs: Def[]) => ({ ...workflow(...defs), finish }) as unknown as WorkflowRecord;
 const BUILD: Def = { id: "build", doneWhen: "checks pass", agentId: "builder", maxAttempts: 3 };
 const REVIEW: Def = { id: "review", doneWhen: "reviewer approves", agentId: "reviewer", maxAttempts: 1 };
 
@@ -80,6 +82,14 @@ describe("itemRisk: no risk", () => {
     for (const kind of ["failed", "stopped", "no_action_needed"] as const) expect(itemRisk(done([built()], { kind }), workflow(BUILD))).toEqual({});
   });
 
+  it("a done item of a workflow that commits nothing has its change and no risk, even with a risky change in the log", () => {
+    const flagged: ChangeSummary = { ...CHANGE, touches: [{ kind: "ci" as const, files: 1 }], flags: [{ kind: "checks_off", count: 1, paths: ["src/total.ts"], more: 0 }] };
+    const ended = done([step("build", [attempt(1, { result: "passed", tree: TREE })])], { commits: undefined, change: flagged });
+    expect(itemRisk(ended, finishing(["findings"], { ...BUILD, doneWhen: "agent finishes" }))).toEqual({ change: flagged });
+    // The same log with a commit and a commit workflow is rated.
+    expect(itemRisk(done([step("build", [attempt(1, { result: "passed", tree: TREE })])], { change: flagged }), workflow({ ...BUILD, doneWhen: "agent finishes" })).risk?.level).toBe("high");
+  });
+
   it("has none for an item still running", () => {
     expect(itemRisk({ steps: [], decisions: [], state: "running" } as unknown as StoredItem, undefined)).toEqual({});
   });
@@ -96,6 +106,15 @@ describe("itemRisk: a change waiting for approval", () => {
 
   it("is not rated when the question was logged with a file count only", () => {
     expect(itemRisk(waiting({ files: 4 }), workflow(BUILD)).risk).toEqual({ level: "not_rated", reasons: ["unreadable_change"] });
+  });
+
+  it("has the change and no risk when the workflow commits nothing, which no check or review is asked for", () => {
+    const big = { ...CHANGE, touches: [{ kind: "migrations" as const, files: 1 }] };
+    for (const finish of [["findings"], ["document"], ["outside-changes"]]) {
+      expect(itemRisk(waiting(big), finishing(finish, BUILD))).toEqual({ change: big });
+      expect(itemRisk(waiting({ files: 0 }), finishing(finish, BUILD))).toEqual({});
+    }
+    expect(itemRisk(waiting(big), finishing(["pull-request"], BUILD)).risk?.level).toBe("high");
   });
 
   it("has none for a plan that changed no file, a question about something else, or a log without a change", () => {

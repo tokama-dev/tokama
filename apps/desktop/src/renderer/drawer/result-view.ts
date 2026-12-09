@@ -248,6 +248,8 @@ function checkedRow(item: ItemRecord, setup: Setup | undefined, described: boole
   if (!described) return undefined;
   // Findings are read, not checked: an approval is not a check, so no row says "passed" for it.
   if (item.kind === "investigation") return undefined;
+  // A workflow that commits nothing has no checks to run before a commit: a row would warn about a step it does not have.
+  if (item.commitsNothing === true) return undefined;
   // An item that ended early with nothing to change has nothing to check.
   if (item.outcome?.kind === "no_action_needed") return undefined;
   // A workflow whose last step you approve commits (the item does not record a template that finishes without a commit), and runs the repo's check commands before it asks; a repo with none says so, and offers to add some.

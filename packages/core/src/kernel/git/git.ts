@@ -374,6 +374,12 @@ export interface Git {
    * file can never point the clean at the main repo.
    */
   cleanIgnored(repo: string): Promise<GitResult<void>>;
+  /**
+   * Whether the worktree holds a file that git ignores (`ls-files --others --ignored --exclude-standard
+   * --directory`: a folder counts as one entry). `status` and the staged tree never show such a file,
+   * so this is the check that nothing an agent wrote is left before a worktree is removed.
+   */
+  hasIgnored(repo: string): Promise<GitResult<boolean>>;
   /** `write-tree`: the tree id of the index. */
   writeTree(repo: string): Promise<GitResult<string>>;
   /**
@@ -1257,6 +1263,7 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
       }
       return map(git(repo, args), none);
     },
+    hasIgnored: (repo) => map(git(repo, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory", "-z"]), (out) => out.split("\0").some((path) => path !== "")),
     writeTree: (repo) => map(git(repo, ["write-tree"]), trimmed),
     resetIndex: (repo) => map(git(repo, ["reset", "-q"]), none),
     async stageTree(repo, baseCommit, skipWorktree) {

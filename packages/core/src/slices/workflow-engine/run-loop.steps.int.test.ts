@@ -967,15 +967,140 @@ describe("run loop: the step before the commit runs the repo's checks, whatever 
     expect(item(id).outcome?.commits).toHaveLength(1);
   });
 
-  it("finish: [findings] or [document] with edit access commits through finish() too: a failing check commits nothing", SLOW, async () => {
-    setRepo({ ...repo, checks: [CHECK] });
-    for (const finish of ["findings", "document"]) {
-      const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([{ id: "build" }], { finish: [finish] }));
+  describe("a workflow with edit access that lists no commit and no pull-request", () => {
+    const NOTE = { "notes.txt": "a note the agent wrote\n" };
+    const baseTip = (id: ItemId) => plain(repo.path, "rev-parse", item(id).worktrees[0]!.branch);
+    const FILES_LINE = "1 file changed in the worktree; this workflow commits nothing.";
+
+    for (const [finish, said] of [["findings", "Findings delivered."], ["document", "Finished: the output is the result."], ["outside-changes", "Finished: the output is the result."]] as const) {
+      it(`finish: [${finish}] and a last step that ends on the agent's word: no check, no commit, the file stays in the kept worktree`, SLOW, async () => {
+        setRepo({ ...repo, checks: [CHECK] });
+        const before = await plain(repo.path, "rev-parse", "main");
+        // The file would fail the repo's check if one ran.
+        const id = await start(engine(fakeRuntime([edits({ ...WRONG, ...NOTE })])), workflow([{ id: "build" }], { finish: [finish] }));
+        expect(checkLines(id)).toEqual([]);
+        expect(item(id).steps[0]?.attempts[0]).toMatchObject({ result: "passed", checks: [] });
+        expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: `${said} ${FILES_LINE.replace("1 file", "2 files")}` } });
+        expect(item(id).outcome?.commits).toBeUndefined();
+        expect(await plain(repo.path, "rev-parse", "main")).toBe(before);
+        expect(await baseTip(id)).toBe(item(id).worktrees[0]?.baseCommit);
+        expect(readFileSync(join(worktreeDir(id), "notes.txt"), "utf8")).toBe(NOTE["notes.txt"]);
+        expect(item(id).finish?.worktreeRemoved).toBeUndefined();
+      });
+    }
+
+    it("a last step you approve with findings: Done commits nothing and keeps the file", SLOW, async () => {
+      setRepo({ ...repo, checks: [CHECK] });
+      const loop = engine(fakeRuntime([edits({ ...WRONG, ...NOTE })]));
+      const id = await start(loop, workflow([{ id: "build", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["findings"] }));
+      expect(openDecision(id)?.kind).toBe("findings_ready");
+      await answer(loop, id, "findings_done");
+      expect(checkLines(id)).toEqual([]);
+      expect(item(id).outcome).toMatchObject({ kind: "done", detail: expect.stringContaining(FILES_LINE.replace("1 file", "2 files")) });
+      expect(item(id).outcome?.commits).toBeUndefined();
+      expect(await baseTip(id)).toBe(item(id).worktrees[0]?.baseCommit);
+      expect(existsSync(join(worktreeDir(id), "notes.txt"))).toBe(true);
+    });
+
+    it("finish: [document] and a last step you approve: the question says the workflow commits nothing, and no check ran", SLOW, async () => {
+      setRepo({ ...repo, checks: [CHECK] });
+      const loop = engine(fakeRuntime([edits({ ...WRONG, ...NOTE })]));
+      const id = await start(loop, workflow([{ id: "write", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["document"] }));
+      expect(checkLines(id)).toEqual([]);
+      expect(item(id).steps[0]?.attempts[0]?.checks).toEqual([]);
+      const asked = openDecision(id);
+      expect(asked?.kind).toBe("plan_approval");
+      expect(asked?.detail).toContain("This workflow commits nothing: the files stay in the worktree until you discard it.");
+      expect(asked?.detail).not.toContain("Approve to go on");
+      expect(asked?.detail).not.toContain("No checks ran");
+      expect(asked?.choices.map((c) => c.label)).not.toContain("Approve and commit");
+      await answer(loop, id, "approve");
+      expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: `Finished: the output is the result. 2 files changed in the worktree; this workflow commits nothing.` } });
+      expect(item(id).outcome?.commits).toBeUndefined();
+      expect(existsSync(join(worktreeDir(id), "notes.txt"))).toBe(true);
+    });
+
+    it("the same workflows with no change end as before and remove the unused worktree", SLOW, async () => {
+      setRepo({ ...repo, checks: [CHECK] });
+      const findings = await start(engine(fakeRuntime([says("Nothing to change.")])), workflow([{ id: "scope" }], { finish: ["findings"] }));
+      expect(item(findings)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered." } });
+      expect(item(findings).finish?.worktreeRemoved).toBe(true);
+      expect(existsSync(worktreeDir(findings))).toBe(false);
+      const loop = engine(fakeRuntime([says("Nothing to write.")]));
+      const document = await start(loop, workflow([{ id: "write", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["document"] }));
+      await answer(loop, document, "approve");
+      expect(item(document)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Nothing changed: the output is the result." } });
+      expect(item(document).finish?.worktreeRemoved).toBe(true);
+    });
+
+    describe("a file that git ignores, written where the staged tree does not show it", () => {
+      const REPORT = { "node_modules/report/findings.md": "the report\n" };
+      const kept = (id: ItemId) => readFileSync(join(worktreeDir(id), "node_modules/report/findings.md"), "utf8");
+
+      it("finish: [findings], last step on the agent's word: the item says the file stays, and the worktree is kept", SLOW, async () => {
+        const id = await start(engine(fakeRuntime([edits(REPORT)])), workflow([{ id: "build" }], { finish: ["findings"] }));
+        expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered. Files that git ignores stay in the worktree; this workflow commits nothing." } });
+        expect(item(id).finish?.worktreeRemoved).toBeUndefined();
+        expect(kept(id)).toBe("the report\n");
+      });
+
+      it("finish: [document], last step you approve, Approve: the file is still there", SLOW, async () => {
+        const loop = engine(fakeRuntime([edits(REPORT)]));
+        const id = await start(loop, workflow([{ id: "write", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["document"] }));
+        await answer(loop, id, "approve");
+        expect(item(id).state).toBe("done");
+        expect(item(id).outcome?.detail).toContain("Files that git ignores stay in the worktree");
+        expect(kept(id)).toBe("the report\n");
+      });
+
+      it("finish: [findings], last step you approve, Done: the file is still there", SLOW, async () => {
+        const loop = engine(fakeRuntime([edits(REPORT)]));
+        const id = await start(loop, workflow([{ id: "build", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["findings"] }));
+        await answer(loop, id, "findings_done");
+        expect(item(id).outcome?.detail).toContain("Files that git ignores stay in the worktree");
+        expect(kept(id)).toBe("the report\n");
+      });
+
+      it("finish: [findings], last step you approve, Stop: the unused worktree is not removed while it holds the file", SLOW, async () => {
+        const loop = engine(fakeRuntime([edits(REPORT)]));
+        const id = await start(loop, workflow([{ id: "build", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["findings"] }));
+        await answer(loop, id, "stop");
+        await loop.settled(id);
+        expect(item(id).state).toBe("stopped");
+        expect(item(id).finish?.worktreeRemoved).not.toBe(true);
+        expect(kept(id)).toBe("the report\n");
+      });
+
+      it("a read-only workflow still removes its worktree: what its steps wrote was put back", SLOW, async () => {
+        const read = workflow([{ id: "answer" }], { uses: { repos: { picked: "read", named: [] }, connections: [] }, finish: ["findings"] });
+        const id = await start(engine(fakeRuntime([says("Yes.\nHEADLINE: Yes.")])), read);
+        expect(item(id).finish?.worktreeRemoved).toBe(true);
+        expect(existsSync(worktreeDir(id))).toBe(false);
+      });
+    });
+
+    it("Discard works on the done item: it removes the kept worktree and its branch; an editing workflow takes no follow-up", SLOW, async () => {
+      const loop = engine(fakeRuntime([edits(NOTE)]));
+      const id = await start(loop, workflow([{ id: "build" }], { finish: ["findings"] }));
+      expect(item(id).state).toBe("done");
+      expect(await loop.askFollowUp(id, "And why?")).toMatchObject({ ok: false, error: { code: "invalid_state" } });
+      expect(item(id).state).toBe("done");
+      expect(existsSync(join(worktreeDir(id), "notes.txt"))).toBe(true);
+      const { branch } = item(id).worktrees[0]!;
+      expect((await loop.finishItem(id, "discard")).ok).toBe(true);
+      await loop.settled(id);
+      expect(item(id).finish?.worktreeRemoved).toBe(true);
+      expect(existsSync(worktreeDir(id))).toBe(false);
+      expect(await plain(repo.path, "branch", "--list", branch)).toBe("");
+    });
+
+    it("a workflow that commits still asks for the checks: finish: [commit] with a failing check commits nothing and fails the step", SLOW, async () => {
+      setRepo({ ...repo, checks: [CHECK] });
+      const id = await start(engine(fakeRuntime([edits(WRONG)])), workflow([{ id: "build" }], { finish: ["commit"] }));
       expect(checkLines(id)).toEqual([`check ${CHECK} exit 1`]);
       expect(item(id).steps[0]?.attempts[0]?.result).toBe("failed");
       expect(item(id).outcome).toBeUndefined();
-      expect(await plain(repo.path, "rev-parse", "main")).toBe(item(id).worktrees[0]?.baseCommit);
-    }
+    });
   });
 
   it("a last step that changes nothing runs no check, and one on a tree the commands already passed on runs none again", SLOW, async () => {

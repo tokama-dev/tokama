@@ -71,6 +71,19 @@ describe("WorkflowsPage", () => {
     expect(tag?.getAttribute("title")).toContain("They can still run commands");
   });
 
+  it("tags an editing workflow that lists no commit and no pull-request 'commits nothing', and says where its files stay", async () => {
+    const detail = { ...planDetail, workflow: { ...planAndBuild, finish: ["findings"] } };
+    await render(bridgeWith({ detail: () => ({ ok: true, data: detail }) }));
+    const tag = $$(".tp-head .tp-quiet").find((el) => el.textContent === "commits nothing");
+    expect(tag?.getAttribute("title")).toBe("Edits files, commits nothing: changed files stay in the worktree.");
+    expect($$(".tp-head .tp-quiet").some((el) => el.textContent === "changes code")).toBe(true);
+  });
+
+  it("has no 'commits nothing' tag when the workflow commits or only reads", async () => {
+    await render(bridgeWith());
+    expect($$(".tp-head .tp-quiet").some((el) => el.textContent === "commits nothing")).toBe(false);
+  });
+
   it("tags a workflow that edits the picked repo 'changes code', with no read-only help", async () => {
     await render(bridgeWith());
     const tag = $$(".tp-head .tp-quiet").find((el) => el.textContent === "changes code");
