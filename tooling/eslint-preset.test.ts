@@ -138,7 +138,7 @@ function listFiles(dir: string): string[] {
 }
 
 const ruleIds = (result: ESLint.LintResult) =>
-  [...new Set(result.messages.flatMap((m) => (m.ruleId ? [m.ruleId] : [])))].sort();
+  [...new Set(result.messages.flatMap((m) => (m.ruleId && m.severity === 2 ? [m.ruleId] : [])))].sort();
 
 const errorRules = async (path: string, code: string) => {
   const [result] = await eslint.lintText(code, { filePath: join(fixtureRoot, path) });
@@ -362,8 +362,17 @@ describe("eslint preset: desktop", () => {
     const code = 'export const x = <button type="button">Go</button>;\nexport const m = await import("node:fs");';
     for (const file of ["renderer/drawer/virtual.tsx", "renderer/shell/WorkflowIcon.tsx"]) {
       const [result] = await eslint.lintText(code, { filePath: join(fixtureRoot, desktop, file) });
-      expect(result?.messages.map((m) => m.ruleId), file).toEqual([SYNTAX, SYNTAX]);
+      expect(result?.messages.map((m) => [m.ruleId, m.severity]), file).toEqual([[SYNTAX, 2], [SYNTAX, 2]]);
     }
+  });
+
+  it.each([
+    [`${desktop}/main/virtual.ts`, "lucide-react"],
+    [`${desktop}/renderer/virtual.test.tsx`, "@tokama/core/dist/index.js"],
+    [`${core}/slices/items/virtual.ts`, "node:net"],
+    [`${core}/slices/items/virtual.ts`, "electron"],
+  ])("refuses a template specifier import() in %s of %s", async (path, specifier) => {
+    expect(await errorRules(path, `export const m = await import(\`${specifier}\`);`)).toEqual([SYNTAX]);
   });
 
   it("refuses a hook after an early return in a screen", async () => {

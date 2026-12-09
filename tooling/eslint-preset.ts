@@ -95,7 +95,7 @@ const processNetwork = {
 };
 // The same bans for literal dynamic `import("...")`, which no-restricted-imports does not see.
 const dynamicImport = ({ regex, message }: { regex: string; message: string }) => ({
-  selector: `ImportExpression[source.value=${selectorRegex(regex)}]`,
+  selector: `ImportExpression:matches([source.value=${selectorRegex(regex)}], [source.expressions.length=0][source.quasis.0.value.cooked=${selectorRegex(regex)}])`,
   message,
 });
 
@@ -227,7 +227,7 @@ const UI_PRIMITIVES = [
 // A computed `import(x)` can name any module, so the sandboxed zones allow literal specifiers only.
 const NON_LITERAL_IMPORT = {
   selector: "ImportExpression[source.type!='Literal']",
-  message: "The renderer and the preload import by literal specifier only, so lint can check what they load.",
+  message: "The renderer, shared and the preload import by literal specifier only, so lint can check what they load.",
 };
 // A zone's import bans: `no-restricted-imports` patterns plus the same bans for `import("...")`.
 // Flat config replaces rule options, so each zone restates them; `syntax` adds the zone's own selectors.
