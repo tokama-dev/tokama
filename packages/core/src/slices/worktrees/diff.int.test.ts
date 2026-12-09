@@ -178,6 +178,15 @@ describe("a repo inside the worktree", () => {
     writeFileSync(join(inner, "f"), "2\n");
   }
 
+  it("stageItem refuses an ignored .gitattributes and names it", SLOW, async () => {
+    const base = await seed({ ".gitattributes": "*.sh text\n" });
+    mkdirSync(join(repo, "a"));
+    writeFileSync(join(repo, "a", ".gitignore"), ".gitattributes\n");
+    writeFileSync(join(repo, "a", ".gitattributes"), "x.sh -text\n");
+    writeFileSync(join(repo, "a", "x.sh"), "one\r\ntwo\n");
+    expect(await stageItem(git, repo, base)).toMatchObject({ ok: false, error: { reason: "ignored-attributes", message: expect.stringContaining("a/.gitattributes") } });
+  });
+
   it("stageItem refuses an untracked one: nothing is staged and no filter runs, however often it is called", SLOW, async () => {
     const base = await seed({ "keep.txt": "one\n" });
     await nestedRepo();

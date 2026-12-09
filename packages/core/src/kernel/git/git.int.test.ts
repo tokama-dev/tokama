@@ -813,6 +813,92 @@ describe("API on a real repo", () => {
     expect(linkReads()).toBe(4);
   });
 
+  describe("stageTree and a .gitattributes file that the staged tree will not hold", () => {
+    /** Commits `.gitattributes` with `*.sh text` and returns the base commit. */
+    async function baseWithAttributes(): Promise<string> {
+      write(join(repo, ".gitattributes"), "*.sh text\n");
+      await plain(repo, "add", "-A");
+      await plain(repo, "commit", "-q", "-m", "attributes");
+      return (await plain(repo, "rev-parse", "HEAD")).trim();
+    }
+    /** The blob of the file in the tree, as its size in bytes (plain git's line reader drops the CR, so the content cannot be compared). */
+    const blobOf = async (tree: string, path: string) => Number((await plain(repo, "cat-file", "-s", `${tree}:${path}`)).trim());
+    const treeOf = (staged: unknown) => {
+      const found = staged as { kind: string; tree?: string };
+      if (found.kind !== "staged" || found.tree === undefined) throw new Error(`expected a staged tree, got ${JSON.stringify(staged)}`);
+      return found.tree;
+    };
+
+    it("refuses an ignored nested .gitattributes (git reads it, the staged tree and the checkout do not have it)", SLOW, async () => {
+      const base = await baseWithAttributes();
+      mkdirSync(join(repo, "a"));
+      write(join(repo, "a", ".gitignore"), ".gitattributes\n");
+      write(join(repo, "a", ".gitattributes"), "x.sh -text\n");
+      write(join(repo, "a", "x.sh"), "one\r\ntwo\n");
+      expect(value(await git.stageTree(repo, base, []))).toEqual({ kind: "ignored-attributes", paths: ["a/.gitattributes"] });
+    });
+
+    it("refuses an ignored root .gitattributes when the base tree has none", SLOW, async () => {
+      const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+      write(join(repo, ".gitignore"), ".gitattributes\n");
+      write(join(repo, ".gitattributes"), "* -text\n");
+      expect(value(await git.stageTree(repo, base, []))).toEqual({ kind: "ignored-attributes", paths: [".gitattributes"] });
+    });
+
+    it("stages a repo whose ignored folder holds a .gitattributes with no staged path under it (an installed package)", SLOW, async () => {
+      write(join(repo, ".gitignore"), "node_modules/\n");
+      await plain(repo, "add", "-A");
+      await plain(repo, "commit", "-q", "-m", "ignore");
+      const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+      mkdirSync(join(repo, "node_modules", "pkg"), { recursive: true });
+      write(join(repo, "node_modules", "pkg", ".gitattributes"), "* -text\n");
+      write(join(repo, "node_modules", "pkg", "index.js"), "x\n");
+      write(join(repo, "b.txt"), "new\n");
+      expect(value(await git.stageTree(repo, base, [])).kind).toBe("staged");
+    });
+
+    it("refuses a .GITATTRIBUTES that git reads on a disk that ignores case, and stages it where the disk tells the names apart", SLOW, async () => {
+      const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+      write(join(repo, ".GITATTRIBUTES"), "*.sh text\n");
+      write(join(repo, "x.sh"), "one\r\ntwo\r\n");
+      const folded = existsSync(join(repo, ".gitattributes"));
+      const staged = value(await git.stageTree(repo, base, []));
+      if (folded) expect(staged).toEqual({ kind: "ignored-attributes", paths: [".gitattributes"] });
+      else expect(staged.kind).toBe("staged");
+    });
+
+    it("refuses a .gitattributes flagged skip-worktree that is on disk", SLOW, async () => {
+      const base = await baseWithAttributes();
+      write(join(repo, ".gitattributes"), "*.sh -text\n");
+      write(join(repo, "x.sh"), "one\r\ntwo\n");
+      expect(value(await git.stageTree(repo, base, [".gitattributes"]))).toEqual({ kind: "ignored-attributes", paths: [".gitattributes"] });
+    });
+
+    it("a tracked .gitattributes deleted in the worktree gives a tree without it, and its attributes do not apply", SLOW, async () => {
+      const base = await baseWithAttributes();
+      rmSync(join(repo, ".gitattributes"));
+      write(join(repo, "x.sh"), "one\r\ntwo\r\n");
+      const tree = treeOf(value(await git.stageTree(repo, base, [])));
+      expect(await plain(repo, "ls-tree", "--name-only", tree)).not.toContain(".gitattributes");
+      // CRLF kept: "one\r\ntwo\r\n" is 10 bytes.
+      expect(await blobOf(tree, "x.sh")).toBe(10);
+    });
+
+    it("a modified tracked .gitattributes and a new untracked one still apply", SLOW, async () => {
+      const base = await baseWithAttributes();
+      write(join(repo, ".gitattributes"), "*.sh text\n*.bat text\n");
+      mkdirSync(join(repo, "sub"));
+      write(join(repo, "sub", ".gitattributes"), "*.cmd text\n");
+      write(join(repo, "x.sh"), "one\r\ntwo\r\n");
+      write(join(repo, "sub", "y.cmd"), "one\r\ntwo\r\n");
+      const tree = treeOf(value(await git.stageTree(repo, base, [])));
+      // Normalised to LF: 8 bytes.
+      expect(await blobOf(tree, "x.sh")).toBe(8);
+      expect(await blobOf(tree, "sub/y.cmd")).toBe(8);
+      expect(await plain(repo, "ls-tree", "--name-only", tree, ".gitattributes", "sub/.gitattributes")).toBe(".gitattributes\nsub/.gitattributes\n");
+    });
+  });
+
   it("the base tree is the commit's own, kept or staged, even when a replace ref for the base commit is added", SLOW, async () => {
     const base = (await plain(repo, "rev-parse", "HEAD")).trim();
     const realTree = (await plain(repo, "rev-parse", "HEAD^{tree}")).trim();

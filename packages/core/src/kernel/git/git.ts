@@ -266,10 +266,14 @@ export interface SubmoduleState {
   readonly state: string;
 }
 
-/** What `stageTree` returns: the tree and the state of each submodule folder, or the new nested repos that kept it from staging. */
+/**
+ * What `stageTree` returns: the tree and the state of each submodule folder, or what kept it from staging: the new
+ * nested repos, or the `.gitattributes` files that the tree will not hold (ignored, or skip-worktree) although git read them.
+ */
 export type StagedTree =
   | { readonly kind: "staged"; readonly tree: string; readonly nested: readonly SubmoduleState[] }
-  | { readonly kind: "embedded"; readonly paths: readonly string[] };
+  | { readonly kind: "embedded"; readonly paths: readonly string[] }
+  | { readonly kind: "ignored-attributes"; readonly paths: readonly string[] };
 
 /** Skipped files named one by one in `SnapshotSkips.listed`: as many as the diff reply can name. */
 const SNAPSHOT_LISTED = DIFF_LIMITS.skipped;
@@ -949,6 +953,65 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
     return ok(staged.value.split("\0").flatMap((entry) => /^160000 [0-9a-f]+ 0\t(.+)$/s.exec(entry)?.[1] ?? []));
   }
 
+  /** The folders that hold the paths: the root (""), and every folder on the way to a path. */
+  const foldersOf = (paths: Iterable<string>, into = new Set<string>([""])): Set<string> => {
+    for (const path of paths) {
+      for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) into.add(path.slice(0, slash));
+    }
+    return into;
+  };
+
+  /** What `stageTree` reads of the base tree with one `ls-files --stage`: its nested repos, its folders, and its `.gitattributes` files. */
+  interface BaseListing {
+    readonly links: string[];
+    readonly folders: ReadonlySet<string>;
+    readonly attributes: ReadonlySet<string>;
+  }
+
+  async function baseListing(repo: string, env: Readonly<Record<string, string>>): Promise<GitResult<BaseListing>> {
+    const staged = await git(repo, ["ls-files", "--stage", "-z"], env);
+    if (!staged.ok) return staged;
+    const links: string[] = [];
+    const paths: string[] = [];
+    for (const entry of staged.value.split("\0")) {
+      const found = /^(\d+) [0-9a-f]+ 0\t(.+)$/s.exec(entry);
+      if (found === null) continue;
+      if (found[1] === "160000") links.push(found[2]!);
+      else paths.push(found[2]!);
+    }
+    return ok({ links, folders: foldersOf(paths), attributes: new Set(paths.filter((path) => path === ".gitattributes" || path.endsWith("/.gitattributes"))) });
+  }
+
+  /**
+   * The `.gitattributes` files that git reads from the worktree when it stages, but that the staged tree will not hold: one that is
+   * ignored, or flagged skip-worktree. Only the folders that hold a staged path matter (the base tree's and the untracked files'), and
+   * each is asked with `lstat` on the name git opens, so a case variant on a case-insensitive disk is found too. The staged tree holds
+   * a file of the base tree and an untracked one; a tracked file the worktree lacks is dropped by `add -A` before attributes are read.
+   */
+  async function hiddenAttributes(repo: string, base: BaseListing, untracked: readonly string[], skipWorktree: readonly string[]): Promise<GitResult<string[]>> {
+    const isAttributes = (path: string) => path === ".gitattributes" || path.endsWith("/.gitattributes");
+    const staged = new Set([...base.attributes, ...untracked.filter(isAttributes)]);
+    for (const path of skipWorktree) staged.delete(path);
+    const names = [...foldersOf(untracked, new Set(base.folders))].map((folder) => (folder === "" ? ".gitattributes" : `${folder}/.gitattributes`)).filter((name) => !staged.has(name));
+    const hidden: string[] = [];
+    for (let at = 0; at < names.length; at += 64) {
+      const chunk = names.slice(at, at + 64);
+      const present = await Promise.all(
+        chunk.map((name) =>
+          lstat(join(repo, ...name.split("/"))).then(
+            () => true,
+            (cause: unknown) => (hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR") ? false : cause),
+          ),
+        ),
+      );
+      for (const [i, found] of present.entries()) {
+        if (found === true) hidden.push(chunk[i]!);
+        else if (found !== false) return err({ reason: "failed", args: ["lstat"], exitCode: null, message: `cannot read ${chunk[i]!}: ${found instanceof Error ? found.message : String(found)}` });
+      }
+    }
+    return ok(hidden);
+  }
+
   /**
    * Pathspecs for `add -A` and `add -u`: they enter a nested repo of the index and run its own
    * filter drivers (`add` has no `--ignore-submodules`), so every such entry is left out and
@@ -1044,8 +1107,8 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
 
   /** Per repo folder and `<full commit id>^{tree}`: the tree id git found. */
   const treeIds = new Map<string, string>();
-  /** Per repo folder and full base commit id: the nested repos (mode 160000) of its tree, for `stageTree`. */
-  const baseGitlinks = new Map<string, string[]>();
+  /** Per repo folder and full base commit id: the nested repos (mode 160000), folders and `.gitattributes` files of its tree, for `stageTree`. */
+  const baseGitlinks = new Map<string, BaseListing>();
 
   /** The records of one config file, as `configList` returns them. Outside any repo: only the named file is read. */
   const configRecords = (file: string): Promise<GitResult<string[]>> =>
@@ -1298,16 +1361,21 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
         // The nested repos of the scratch index are those of the base tree (the flags set above change no mode), and a full commit id never changes: asked once per repo folder and commit.
         const linksKey = FULL_COMMIT_ID.test(baseCommit) ? `${repo}\0${baseCommit}` : undefined;
         const knownLinks = linksKey === undefined ? undefined : baseGitlinks.get(linksKey);
-        const links = knownLinks !== undefined ? ok(knownLinks) : await gitlinks(repo, env);
-        if (!links.ok) return links;
+        const listing = knownLinks !== undefined ? ok(knownLinks) : await baseListing(repo, env);
+        if (!listing.ok) return listing;
         if (linksKey !== undefined && knownLinks === undefined) {
-          baseGitlinks.set(linksKey, links.value);
+          baseGitlinks.set(linksKey, listing.value);
           if (baseGitlinks.size > OBJECT_CACHE_SIZE) baseGitlinks.delete(baseGitlinks.keys().next().value!);
         }
-        const added = await git(repo, [...inTree, "add", "-A", ...leaveGitlinks(links.value)], env);
+        const links = listing.value.links;
+        const added = await git(repo, [...inTree, "add", "-A", ...leaveGitlinks(links)], env);
         if (!added.ok) return added;
+        // `add` read the attributes from the worktree. A `.gitattributes` there that the tree will not hold would apply now and not at Finish.
+        const hidden = await hiddenAttributes(repo, listing.value, untracked.value.split("\0").filter((path) => path !== ""), skipWorktree);
+        if (!hidden.ok) return hidden;
+        if (hidden.value.length > 0) return ok({ kind: "ignored-attributes", paths: hidden.value });
         // After `add`, which leaves these folders alone: the state is read from the files, never by running git in them. Nothing is spawned when the base tree has no nested repo.
-        const nested = await submoduleStates(repo, links.value);
+        const nested = await submoduleStates(repo, links);
         if (!nested.ok) return nested;
         return await map(git(repo, ["write-tree"], env), (out): StagedTree => ({ kind: "staged", tree: out.trim(), nested: nested.value }));
       } finally {
