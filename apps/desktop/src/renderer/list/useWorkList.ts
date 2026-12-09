@@ -2,12 +2,13 @@
 // changed request (filter, range, view or search) starts its group again at the first page; Load
 // older adds the next page below. An item_updated event for an item of a group, or for an item
 // already listed in it, loads the group again shortly after, as many rows as it shows, so a newly
-// finished item appears and Load older keeps what it loaded. A reply for a request that was
+// finished item appears and Load older keeps what it loaded. Until that reply is in, the item's
+// record from the event is shown at the top of its groups, so its card or row never blinks out. A reply for a request that was
 // replaced in the meantime is dropped.
 import type { ItemRecord } from "@tokama/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TokamaBridge } from "../../shared/bridge.js";
-import { bucketOf, type GroupKey } from "../model.js";
+import { bucketOf, type GroupKey, listDay } from "../model.js";
 
 /** Rows per page. */
 export const PAGE_SIZE = 50;
@@ -56,6 +57,41 @@ export interface WorkList {
 
 const keyOf = (request: ListRequest) => JSON.stringify([request.group, request.since, request.endedAfter, request.repo, request.noRepo, request.workflow, request.q ?? ""]);
 
+/** The groups a finished item belongs to. */
+const groupsOfFinished = (item: ItemRecord): GroupKey[] => {
+  const bucket = bucketOf(item);
+  return bucket === "done" || bucket === "failed" ? [bucket] : bucket === "stopped" ? (item.onDisk !== undefined ? ["stopped", "on_disk"] : ["stopped"]) : [];
+};
+
+/** An item that finished, held until a reply to a request sent after it came has brought it into each of its groups. */
+interface Settling {
+  readonly item: ItemRecord;
+  readonly waiting: ReadonlySet<GroupKey>;
+  /** Replies to requests numbered up to this one may not hold the item yet. */
+  readonly after: number;
+}
+
+const inScope = (item: ItemRecord, request: ListRequest): boolean =>
+  (request.q ?? "") === "" &&
+  (request.since === undefined || listDay(item) >= request.since) &&
+  (request.endedAfter === undefined || (item.outcome?.at ?? -1) >= request.endedAfter) &&
+  (request.repo === undefined || (item.repoIds as readonly string[]).includes(request.repo)) &&
+  (request.noRepo !== true || item.repoIds.length === 0) &&
+  (request.workflow === undefined || item.workflowId === request.workflow);
+
+/** The held items without `group`, for a reply to request `token`, which only counts for items that finished before it was sent. */
+function settledIn(held: ReadonlyMap<string, Settling>, group: GroupKey, token: number): ReadonlyMap<string, Settling> {
+  const next = new Map(held);
+  for (const [id, entry] of held) {
+    if (!entry.waiting.has(group) || token <= entry.after) continue;
+    const waiting = new Set(entry.waiting);
+    waiting.delete(group);
+    if (waiting.size === 0) next.delete(id);
+    else next.set(id, { ...entry, waiting });
+  }
+  return next;
+}
+
 const empty = (request: ListRequest): GroupPage => ({ request, items: [], total: undefined, days: new Map(), cursor: undefined, loading: "first", failed: undefined });
 
 type Mode = "first" | "refresh" | "older";
@@ -68,6 +104,7 @@ export function useWorkList(bridge: TokamaBridge, connected: boolean, requests: 
   // groups, so a group asked for again never reuses the token of a reply still on its way.
   const tokens = useRef(new Map<GroupKey, number>());
   const sent = useRef(0);
+  const [settling, setSettling] = useState<ReadonlyMap<string, Settling>>(() => new Map());
 
   const update = useCallback((group: GroupKey, change: (page: GroupPage) => GroupPage | undefined) => {
     setPages((before) => {
@@ -108,6 +145,7 @@ export function useWorkList(bridge: TokamaBridge, connected: boolean, requests: 
         .catch(() => undefined)
         .then((reply) => {
           if (tokens.current.get(group) !== token) return;
+          if (reply?.ok === true && mode !== "older") setSettling((held) => settledIn(held, group, token));
           update(group, (p) => {
             if (reply === undefined || !reply.ok) {
               // A failed refresh keeps the rows there are; it is tried again on the next change.
@@ -174,6 +212,16 @@ export function useWorkList(bridge: TokamaBridge, connected: boolean, requests: 
       if (event.type !== "item_updated") return;
       const { item } = event;
       const bucket = bucketOf(item);
+      // A finished item is shown in its groups from now on, before their pages come: no blank frame between the two.
+      const waiting = new Set(groupsOfFinished(item).filter((group) => current.current.has(group)));
+      const after = sent.current;
+      setSettling((held) => {
+        if (waiting.size === 0 && !held.has(item.id)) return held;
+        const next = new Map(held);
+        if (waiting.size === 0) next.delete(item.id);
+        else next.set(item.id, { item, waiting, after });
+        return next;
+      });
       // A stopped item that stops now is in no on_disk page yet: that group loads again for it too.
       const groups: GroupKey[] = bucket === "active" ? ["running"] : bucket === "stopped" ? ["stopped", "on_disk"] : [bucket];
       later([...current.current].flatMap(([key, page]) => (groups.includes(key) || page.items.some((listed) => listed.id === item.id) ? [key] : [])));
@@ -187,7 +235,14 @@ export function useWorkList(bridge: TokamaBridge, connected: boolean, requests: 
   const shown = new Map(
     requests.map((request): [GroupKey, GroupPage] => {
       const page = pages.get(request.group);
-      return [request.group, page !== undefined && keyOf(page.request) === keyOf(request) ? page : empty(request)];
+      if (page === undefined || keyOf(page.request) !== keyOf(request)) return [request.group, empty(request)];
+      if (page.total === undefined) return [request.group, page];
+      const listed = new Set(page.items.map((item) => item.id));
+      const coming = [...settling.values()].flatMap((entry) => (entry.waiting.has(request.group) && !listed.has(entry.item.id) && inScope(entry.item, request) ? [entry.item] : []));
+      if (coming.length === 0) return [request.group, page];
+      const days = new Map(page.days);
+      for (const item of coming) days.set(listDay(item), (days.get(listDay(item)) ?? 0) + 1);
+      return [request.group, { ...page, items: [...coming, ...page.items], total: page.total + coming.length, days }];
     }),
   );
   return {

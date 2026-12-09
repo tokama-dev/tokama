@@ -84,6 +84,14 @@ describe("the While you were away strip", () => {
     expect(strip()).toBeNull();
   });
 
+  it("does not count an item that ended before the user left when it changes", async () => {
+    const fake = await mount({ boardItems: NEWS, away: DUE });
+    expect(text(strip())).toContain("✓ 1 finished");
+    await fake.pushItem(ended(ITEMS.doneLastWeek, 4000, { title: "Merged just now" }));
+    expect(text(strip())).toContain("✓ 1 finished");
+    expect(text(strip())).not.toContain("2 finished");
+  });
+
   it("shows nothing when nothing asked, ended or failed since, however much runs", async () => {
     const fake = await mount({ boardItems: [ended(ITEMS.done, 400), asked(ITEMS.needsYou, 300), ITEMS.working, ITEMS.verifying], away: DUE });
     expect(strip()).toBeNull();

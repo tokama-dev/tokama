@@ -332,6 +332,126 @@ describe("long work list", () => {
     expect(titles()[0]).toBe(running.title);
   });
 
+  it("keeps a card that finishes in Done until the list brings it, with its focus", async () => {
+    const fake = await mount(fakeBridge(CONNECTED));
+    await click($$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === "Emergency investigator"));
+    await click($$('[aria-label="Layout"] button').find((el) => el.textContent?.includes("Board")));
+    await click(segment("All"));
+    const card = () => $(`.card[data-item-id="${ITEMS.working.id}"]`) as HTMLElement | null;
+    const column = () => card()?.closest(".column")?.querySelector(".column-name")?.textContent;
+    expect(column()).not.toBe("Done");
+    card()!.focus();
+    await act(async () => card()!.dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    await fake.pushItem({ ...(ITEMS.working as ItemRecord), state: "done", createdAt: NOW - 60_000 });
+    // The item_list page is not in yet: the card is already in Done, never absent, and has the focus.
+    expect(column()).toBe("Done");
+    expect(document.activeElement).toBe(card());
+    await wait(REFRESH_DELAY_MS + 50);
+    expect(column()).toBe("Done");
+    expect($$(`.card[data-item-id="${ITEMS.working.id}"]`)).toHaveLength(1);
+    expect(document.activeElement).toBe(card());
+  });
+
+  describe("a finished card on the board of one workflow", () => {
+    const open = async (fake: ReturnType<typeof fakeBridge>) => {
+      await click($$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === "Emergency investigator"));
+      await click($$('[aria-label="Layout"] button').find((el) => el.textContent?.includes("Board")));
+      await click(segment("All"));
+      return fake;
+    };
+    const cardTitles = () => $$(".card .card-title").map((el) => el.textContent);
+    const elsewhere = { ...ITEMS.done, id: "item_00000000-0000-4000-8000-00000000f001", title: "Elsewhere" } as ItemRecord;
+
+    it("stays in Done when a refresh that was in flight comes back without it", async () => {
+      let hold = false;
+      let release: ((reply: Reply) => void) | undefined;
+      const fake = fakeBridge(CONNECTED, {
+        reply: (query) => {
+          const q = query as { type: string; group?: string };
+          if (!hold || q.type !== "item_list" || q.group !== "done") return undefined;
+          hold = false;
+          return new Promise<Reply>((resolve) => (release = resolve));
+        },
+      });
+      await mount(fake);
+      await open(fake);
+      hold = true;
+      await fake.pushItem({ ...ITEMS.done, state: "done" } as ItemRecord);
+      await wait(REFRESH_DELAY_MS + 50);
+      expect(release).toBeDefined();
+      await fake.pushItem({ ...(ITEMS.working as ItemRecord), state: "done", createdAt: NOW - 60_000 });
+      await act(async () => release?.({ ok: true, data: { items: [], nextCursor: null, total: 0, days: [] } }));
+      expect(cardTitles()).toContain(ITEMS.working.title);
+      await wait(REFRESH_DELAY_MS + 50);
+      expect(cardTitles()).toContain(ITEMS.working.title);
+    });
+
+    it("does not show a finished item of another workflow", async () => {
+      const fake = await open(await mount(fakeBridge(CONNECTED)));
+      await fake.pushItem(elsewhere);
+      expect(cardTitles()).not.toContain("Elsewhere");
+    });
+
+    it("does not show a finished item from before the range", async () => {
+      const fake = await open(await mount(fakeBridge(CONNECTED)));
+      await fake.pushItem({ ...ITEMS.done, id: elsewhere.id, workflowId: ITEMS.working.workflowId, title: "Last week", createdAt: NOW - 3 * 24 * 60 * 60_000 } as ItemRecord);
+      expect(cardTitles()).not.toContain("Last week");
+    });
+
+    it("moves the focus of a card that left the board to its next card, else the previous, else the column heading", async () => {
+      const second = { ...ITEMS.working, id: "item_00000000-0000-4000-8000-00000000f002", title: "Second", createdAt: NOW - 3 * 60_000 } as ItemRecord;
+      const third = { ...ITEMS.working, id: "item_00000000-0000-4000-8000-00000000f003", title: "Third", createdAt: NOW - 4 * 60_000 } as ItemRecord;
+      // A queued card keeps the board on screen when the working column empties.
+      const queued = { ...ITEMS.queued, id: "item_00000000-0000-4000-8000-00000000f004", workflowId: ITEMS.working.workflowId } as ItemRecord;
+      const fake = await open(await mount(fakeBridge(CONNECTED, { boardItems: [...items, second, third, queued] })));
+      await click(segment("Active"));
+      const card = (item: ItemRecord) => $(`.card[data-item-id="${item.id}"]`) as HTMLElement;
+      const focus = async (item: ItemRecord) => {
+        card(item).focus();
+        await act(async () => card(item).dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+      };
+      const finish = (item: ItemRecord) => fake.pushItem({ ...item, state: "done" } as ItemRecord);
+      const all = [ITEMS.working, second, third];
+      const order = () => $$(".card[data-item-id]").flatMap((el) => all.filter((item) => item.id === (el as HTMLElement).dataset["itemId"]));
+      const [first, middle, last] = order() as [ItemRecord, ItemRecord, ItemRecord];      // A card with cards on both sides finishes: the one below it takes the focus, not the one above.
+      await focus(middle);
+      await finish(middle);
+      expect(document.activeElement).toBe(card(last));
+      // The last card finishes: the one before it gets the focus.
+      await focus(last);
+      await finish(last);
+      expect(document.activeElement).toBe(card(first));
+      // The only card finishes: the column heading gets it.
+      await finish(first);
+      expect(document.activeElement?.classList.contains("column-heading")).toBe(true);
+    });
+  });
+
+  it("moves no focus to a neighbour when the card whose drawer is open leaves the board", async () => {
+    const second = { ...ITEMS.working, id: "item_00000000-0000-4000-8000-00000000f002", title: "Second", createdAt: NOW - 3 * 60_000 } as ItemRecord;
+    const queued = { ...ITEMS.queued, id: "item_00000000-0000-4000-8000-00000000f004", workflowId: ITEMS.working.workflowId } as ItemRecord;
+    const fake = await mount(fakeBridge(CONNECTED, { boardItems: [...items, second, queued] }));
+    await click($$(".sb-main").find((el) => el.querySelector(".ellipsis")?.textContent === "Emergency investigator"));
+    await click($$('[aria-label="Layout"] button').find((el) => el.textContent?.includes("Board")));
+    const card = (item: ItemRecord) => $(`.card[data-item-id="${item.id}"]`) as HTMLElement;
+    await click(card(ITEMS.working as ItemRecord));
+    card(ITEMS.working as ItemRecord).focus();
+    await act(async () => card(ITEMS.working as ItemRecord).dispatchEvent(new FocusEvent("focusin", { bubbles: true })));
+    expect(document.activeElement).toBe(card(ITEMS.working as ItemRecord));
+    await fake.pushItem({ ...(ITEMS.working as ItemRecord), state: "done" } as ItemRecord);
+    expect($(`.card[data-item-id="${ITEMS.working.id}"]`)).toBeNull();
+    expect(document.activeElement).not.toBe(card(second));
+  });
+
+  it("counts a finished item in its day header before the list answers", async () => {
+    const fake = await mount(fakeBridge(CONNECTED, { boardItems: [...items, ...history(120)] }));
+    await click(segment("Done"));
+    await choose("30d");
+    expect(days()[0]).toBe("Today6");
+    await fake.pushItem({ ...(ITEMS.working as ItemRecord), state: "done", createdAt: NOW - 60_000 });
+    expect(days()[0]).toBe("Today7");
+  });
+
   it("shows a group as loading while its first page is on its way, never the board's rows", async () => {
     let hold = true;
     const fake = fakeBridge(CONNECTED, { boardItems: [...items, ...history(120)], reply: (query) => (query.type === "item_list" && hold ? new Promise<Reply>(() => undefined) : undefined) });
