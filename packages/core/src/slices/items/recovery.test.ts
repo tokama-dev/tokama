@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -64,6 +64,23 @@ const agentTree = (startedAt: number) => [
 ];
 
 describe("recoverItems", () => {
+  it("records the size of the transcript the attempt saved, and that it saved none when the file is missing", async () => {
+    const { store: before } = open();
+    const saved = item(before, running());
+    const none = item(before, running());
+    const dir = join(before.itemDir(saved.id), "attempts", `${BUILD}-1`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "transcript.txt"), "x".repeat(1234));
+
+    const { store } = open();
+    await recoverItems(store, { table: fakeTable([]).table, graceMs: 0 });
+
+    expect(store.get(saved.id)?.steps[0]?.attempts[0]).toMatchObject({ failure: "engine_restart", transcriptSaved: true, transcriptBytes: 1234 });
+    const missing = store.get(none.id)?.steps[0]?.attempts[0];
+    expect(missing).toMatchObject({ failure: "engine_restart", transcriptSaved: false });
+    expect(missing).not.toHaveProperty("transcriptBytes");
+  });
+
   it("kills the leftover agent's tree, records a run failure that does not count, and asks Retry step / Stop", async () => {
     const { store: before } = open();
     const started = item(before, running(100));

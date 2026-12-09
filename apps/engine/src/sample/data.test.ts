@@ -1,6 +1,6 @@
 import { type ChangeSummary, type ItemRecord, parseItemRecord, risk } from "@tokama/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ago, ITEM_IDS, sampleChangedItems, sampleHistory, sampleItems, sampleRepoMcp } from "./data.js";
+import { ago, dependencyDiff, ITEM_IDS, sampleChangedItems, sampleDiff, sampleFlagFiles, sampleHistory, sampleItems, sampleRepoMcp, wholeItemDiff } from "./data.js";
 
 const MINUTE = 60_000;
 
@@ -124,7 +124,7 @@ describe("sample items", () => {
     if (!parsed.ok) return;
     const [plan, build, checks, review] = parsed.value.steps;
     expect(build!.attempts!.map((attempt) => [attempt.why, attempt.said?.since !== undefined, attempt.delta?.files])).toEqual([
-      ["first", false, 5],
+      ["first", false, 9],
       ["checks_failed", true, 1],
       ["changes_requested", true, 2],
     ]);
@@ -135,6 +135,53 @@ describe("sample items", () => {
     const started = (step: typeof build, n: number) => step!.attempts![n]!.startedAt!;
     expect(started(build, 1)).toBeLessThan(started(review, 0));
     expect(started(review, 0)).toBeLessThan(started(build, 2));
+  });
+
+  it("seed a transcript size on the ended attempts of an agent, and none on check runs or running attempts", () => {
+    const parsed = parseItemRecord(sampleItems(BASE_NOW).find((item) => item.id === ITEM_IDS.wholeItem)!);
+    if (!parsed.ok) throw new Error("the whole-item sample is not valid");
+    const [plan, build, checks] = parsed.value.steps;
+    for (const attempt of [...plan!.attempts!, ...build!.attempts!]) {
+      expect(attempt.transcriptSaved).toBe(true);
+      expect(attempt.transcriptBytes).toBe(Math.round(((attempt.durationMs ?? 0) / 1000) * 90));
+      expect(attempt.transcriptBytes).toBeGreaterThan(0);
+    }
+    for (const attempt of checks!.attempts!) expect(attempt).toMatchObject({ transcriptSaved: false });
+    // Every ended attempt of every sample item says whether it saved a transcript; a running one has no end to say it.
+    for (const item of sampleItems(BASE_NOW)) {
+      const record = parseItemRecord(item);
+      if (!record.ok) throw new Error(`${item.id} is not valid`);
+      for (const attempt of record.value.steps.flatMap((step) => step.attempts ?? [])) {
+        if (attempt.result !== undefined && attempt.durationMs !== undefined) expect(attempt.transcriptSaved, `${item.id} attempt ${attempt.attempt}`).toBeDefined();
+        else expect(attempt.transcriptBytes).toBeUndefined();
+      }
+    }
+  });
+
+  it("seed nine changed files for the whole-item sample, as many as its card says", () => {
+    const whole = sampleItems(BASE_NOW).find((item) => item.id === ITEM_IDS.wholeItem)!;
+    expect(wholeItemDiff.files).toHaveLength(9);
+    expect((whole["change"] as ChangeSummary).files).toBe(wholeItemDiff.files.length);
+    expect((whole["change"] as ChangeSummary).added).toBe(wholeItemDiff.files.reduce((sum, file) => sum + file.added, 0));
+    expect((whole["change"] as ChangeSummary).removed).toBe(wholeItemDiff.files.reduce((sum, file) => sum + file.removed, 0));
+  });
+
+  it("seed every flag on a card with paths that are in that item's diff, and in the item's own flag files", () => {
+    const diffs: Record<string, { files: { path: string }[] }> = {
+      [ITEM_IDS.quickChange]: sampleDiff,
+      [ITEM_IDS.dependencyUpgrade]: dependencyDiff,
+      [ITEM_IDS.wholeItem]: wholeItemDiff,
+    };
+    for (const [itemId, diff] of Object.entries(diffs)) {
+      const item = [...sampleItems(BASE_NOW), ...sampleChangedItems(BASE_NOW)].find((candidate) => candidate.id === itemId)!;
+      const flags = (item["change"] as ChangeSummary).flags ?? [];
+      expect(flags.length, itemId).toBeGreaterThan(0);
+      const paths = diff.files.map((file) => file.path);
+      for (const flag of flags) {
+        expect(Object.keys(sampleFlagFiles[itemId]?.[flag.kind] ?? {}).sort(), `${itemId} ${flag.kind}`).toEqual([...flag.paths].sort());
+        for (const path of flag.paths) expect(paths, `${itemId} ${flag.kind}`).toContain(path);
+      }
+    }
   });
 
   it("keep their order and their offsets", () => {

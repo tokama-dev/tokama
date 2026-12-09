@@ -20,6 +20,7 @@ import {
 } from "../../kernel/schemas/index.js";
 import { cutText } from "../../kernel/text/index.js";
 import { toolSubject } from "../execution/index.js";
+import { TRANSCRIPT_FILE } from "../items/index.js";
 
 /**
  * Counting lines reads the whole file, and a running attempt is read again every few seconds:
@@ -95,7 +96,7 @@ async function setupLine(setup: NonNullable<AttemptRecord["setup"]>, files: Atte
 
 /** The end of the attempt's transcript and the agent's final message. */
 export async function attemptLog(attempt: AttemptRecord, files: AttemptFiles): Promise<AttemptLogResult> {
-  const transcript = await tailOf(files.path("transcript.txt"), MAX_TRANSCRIPT_TAIL_BYTES, MAX_TRANSCRIPT_TAIL_LINES);
+  const transcript = await tailOf(files.path(TRANSCRIPT_FILE), MAX_TRANSCRIPT_TAIL_BYTES, MAX_TRANSCRIPT_TAIL_LINES);
   const final = await readTextHead(files.path("agent.txt"), { maxBytes: MAX_STEP_OUTPUT_BYTES, replaceInvalid: true });
   return {
     attempt: attempt.attempt,

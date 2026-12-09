@@ -13,18 +13,6 @@ export function sampleRepoMcp(repoId: string): RepoMcpFound {
   return repoId === "orders-api" ? { files: [".mcp.json"], servers: { sql: "sample", logs: "sample" } } : NO_REPO_MCP;
 }
 
-/**
- * The files of the sample diffs that a flag counts, for a diff query that asks for one flag; a flag
- * not listed counts none. A line flag lists the numbers of its flagged lines in each file, a file flag `null`.
- */
-export const sampleFlagFiles: Partial<Record<FlagKind, Readonly<Record<string, readonly number[] | null>>>> = {
-  checks_off: { "src/sync/worker.ts": [45] },
-  tests_skipped: { "src/sync/worker.test.ts": [94] },
-  tests_edited: { "src/sync/worker.test.ts": null },
-  deps: { "package.json": null, "pnpm-lock.yaml": null },
-  outside_plan: { "docs/sync-dashboard.png": null, "fixtures/warehouses.json": null },
-};
-
 /** What the Quick change item's waiting change comes to: four flags, on the files of `sampleDiff`. */
 export const quickChangeSummary = {
   files: 4,
@@ -156,6 +144,22 @@ export const ITEM_IDS = {
   /** A done Plan and build task with a note of yours that the Builder says was not kept and the Reviewer says was kept: its risk is high. */
   noteNotKept: "item_1a2b3c4d-0024-4a1b-8c1d-000000000024",
 } as const;
+
+/**
+ * The files of each sample item's diff that a flag counts, for a diff query that asks for one flag;
+ * an item or flag not listed counts none. A line flag lists the numbers of its flagged lines in each
+ * file, a file flag `null`. Each item lists the paths of its own card's flags.
+ */
+export const sampleFlagFiles: Readonly<Record<string, Partial<Record<FlagKind, Readonly<Record<string, readonly number[] | null>>>>>> = {
+  [ITEM_IDS.quickChange]: {
+    checks_off: { "src/sync/worker.ts": [45] },
+    tests_skipped: { "src/sync/worker.test.ts": [94] },
+    tests_edited: { "src/sync/worker.test.ts": null },
+    outside_plan: { "docs/sync-dashboard.png": null, "fixtures/warehouses.json": null },
+  },
+  [ITEM_IDS.dependencyUpgrade]: { deps: { "package.json": null, "pnpm-lock.yaml": null } },
+  [ITEM_IDS.wholeItem]: { tests_skipped: { "src/drawer/finish-line.test.tsx": [11] } },
+};
 
 const agents = {
   /** The built-in Analyst of Ask. */
@@ -445,6 +449,21 @@ interface RawItem {
   readonly [field: string]: unknown;
 }
 
+/** About what an agent writes to its transcript each second. */
+const TRANSCRIPT_BYTES_PER_SECOND = 90;
+
+/**
+ * An ended attempt of an agent saved its transcript, in a size that follows its working time. A
+ * check run (nothing ran, nothing said) saved none; an attempt that sets its own fields keeps them.
+ */
+function withTranscript(attempt: RawAttempt): RawAttempt {
+  const ran = attempt["ran"] as { commands?: number; files?: number; questions?: number } | undefined;
+  const agentRan = attempt["said"] !== undefined || ran === undefined || (ran.commands ?? 0) + (ran.files ?? 0) + (ran.questions ?? 0) > 0;
+  if (attempt["transcriptSaved"] !== undefined || attempt["result"] === undefined || typeof attempt["durationMs"] !== "number") return attempt;
+  if (!agentRan) return { ...attempt, transcriptSaved: false };
+  return { ...attempt, transcriptSaved: true, transcriptBytes: Math.round((attempt["durationMs"] / 1000) * TRANSCRIPT_BYTES_PER_SECOND) };
+}
+
 /**
  * The item with attempt times as the engine derives them from the log: each attempt one after the
  * other from shortly after the item was created, a running attempt started a few minutes ago, and
@@ -467,8 +486,9 @@ function withTimes(item: RawItem, now: number, waits: Readonly<Record<number, nu
       // An attempt that has its own times keeps them: an item that went round a review loop ran its steps in turns.
       const timed = typeof attempt["startedAt"] === "number" ? attempt : { ...attempt, startedAt: at, endedAt: at + durationMs, durationMs };
       first ??= at;
+      const sized = withTranscript(timed);
       at += durationMs + 5_000;
-      return timed;
+      return sized;
     });
     const waitedMs = waits[index];
     if (waitedMs !== undefined) at += Math.round(waitedMs * scale);
@@ -503,7 +523,7 @@ function wholeItemAttempts(now: number) {
   return [
     [{ attempt: 1, result: "passed", why: "first", checks: [], ownSetup: false, launch: { cliId: "claude-code", model: "sonnet", shell: false, web: false }, reportedModel: "claude-sonnet-5-5", ...timed(238, 4), ran: { commands: 3, files: 0, questions: 1, errors: 0 }, servers: ["sql", "logs"], said: said("A plan with 2 choices: the state mark on the Finish line, and the write-up button filled.") }],
     [
-      { attempt: 1, result: "passed", why: "first", checks: [], ...timed(232, 6), ran: { commands: 7, files: 3, questions: 0, errors: 1 }, said: said("Added the state mark to the Finish line, with tests."), delta: { files: 5, added: 48, removed: 10 } },
+      { attempt: 1, result: "passed", why: "first", checks: [], ...timed(232, 6), ran: { commands: 7, files: 3, questions: 0, errors: 1 }, said: said("Added the state mark to the Finish line, with tests."), delta: { files: 9, added: 44, removed: 5 } },
       {
         attempt: 2,
         result: "passed",
@@ -1127,7 +1147,7 @@ function rawItems(now: number): RawItem[] {
         commits: [{ repoId: "orders-api", commit: "7c1d2e4a9b3f6a5f4e3d2c1b0a9f8e7d6c5b4a39", branch: "tokama/0000001c" }],
         at: ago(now, 185),
       },
-      change: { files: 5, added: 55, removed: 10, touches: [{ kind: "tests_added", files: 2 }], flags: [{ kind: "tests_skipped", count: 1, paths: ["src/drawer/finish-line.test.tsx"], more: 0 }] },
+      change: { files: 9, added: 44, removed: 5, touches: [{ kind: "tests_added", files: 2 }], flags: [{ kind: "tests_skipped", count: 1, paths: ["src/drawer/finish-line.test.tsx"], more: 0 }] },
       risk: { level: "high", reasons: ["flagged_reviewed"] },
       finish: { worktreeRemoved: false, pushTarget: "github.com/northwind/orders-api" },
     },
@@ -2089,6 +2109,44 @@ export const finishedDiff = {
   moreFiles: 0,
   cut: false,
   worktree: { repoId: "orders-api", dir: ".tokama/wt/00000011", branch: "tokama/00000011", baseCommit: "a41c9e2b7d6c5f4e3d2c1b0a9f8e7d6c5b4a3921" },
+};
+
+/** The nine files of the whole-item sample's commit: more than the drawer's Diff file list shows at once, so it scrolls. */
+const WHOLE_ITEM_FILES = [
+  ["src/drawer/finish-line.tsx", "modified"],
+  ["src/drawer/state-mark.tsx", "added"],
+  ["src/drawer/state-mark.css", "added"],
+  ["src/drawer/result-card.tsx", "modified"],
+  ["src/drawer/write-up-button.tsx", "modified"],
+  ["src/drawer/write-up-button.test.tsx", "added"],
+  ["src/drawer/state-mark.test.tsx", "added"],
+  ["src/format/state.ts", "modified"],
+  ["src/drawer/finish-line.test.tsx", "modified"],
+] as const;
+
+/** What the whole-item sample committed. */
+export const wholeItemDiff = {
+  files: WHOLE_ITEM_FILES.map(([path, status]) => {
+    const added = status === "added" ? 6 : 4;
+    const removed = status === "added" ? 0 : 1;
+    return {
+      path,
+      status,
+      added,
+      removed,
+      binary: false,
+      cut: false,
+      hunks: [
+        {
+          header: status === "added" ? `@@ -0,0 +1,${added} @@` : `@@ -10,${removed} +10,${added} @@`,
+          lines: [...(removed > 0 ? ["-// before"] : []), ...Array.from({ length: added }, (_, n) => `+// line ${n + 1}`)],
+        },
+      ],
+    };
+  }),
+  moreFiles: 0,
+  cut: false,
+  worktree: { repoId: "orders-api", dir: ".tokama/wt/0000001c", branch: "tokama/0000001c", baseCommit: "5b7e1d3f9a2c4e6a8b0d2f4a6c8e0b2d4f6a8c10" },
 };
 
 /** What the failed driver upgrade left in its worktree. */

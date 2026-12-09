@@ -855,6 +855,9 @@ describe("run loop: start, safety and control", () => {
     const second = engine(fakeRuntime([edits(FIXED)]));
     await second.ready;
     expect(openDecision(started.value)?.kind).toBe("run_failure");
+    // The attempt that ran across the restart keeps the size of the transcript it had written.
+    const transcript = join(tokamaHome, "items", started.value, "attempts", "build-1", "transcript.txt");
+    expect(item(started.value).steps[0]?.attempts[0]).toMatchObject({ failure: "engine_restart", transcriptSaved: true, transcriptBytes: statSync(transcript).size });
     await answer(second, started.value, "retry_step");
     expect(item(started.value).state).toBe("done");
   });

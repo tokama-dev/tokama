@@ -9,6 +9,7 @@ import { systemClock, type Clock } from "../../kernel/clock/index.js";
 // leftover.js, not the process index, so the public entry does not load the runner.
 import { killLeftoverTree, type LeftoverOutcome, type ProcessTable } from "../../kernel/process/leftover.js";
 import { DecisionIdSchema, newId, type ItemEventBody, type ItemId, type StepId, type StoredItem } from "../../kernel/schemas/index.js";
+import { transcriptFields } from "./attempt-path.js";
 import { openAttempt, openDecisions } from "./fold.js";
 import type { ItemStore, StoreError } from "./store.js";
 
@@ -83,6 +84,7 @@ export async function recoverItems(store: ItemStore, options: RecoveryOptions): 
         result: "run_failed",
         failure: "engine_restart",
         detail: "The engine stopped while this attempt ran.",
+        ...transcriptFields(store.itemDir(item.id), open.step.id, open.attempt.attempt),
       });
     }
     // A follow-up on a finished item: its findings were delivered before, so the step passes again and the item ends delivered, with the question unanswered. Nobody is asked.
