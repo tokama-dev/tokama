@@ -152,9 +152,10 @@ describe("the measured rows of a commit approval", () => {
   });
 
   it("a workflow that commits nothing has no Checks row on its approval, and its Changed row says so", () => {
-    const draft = record([], { commitsNothing: true, steps: [{ name: "Write", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] }] } as unknown as Partial<ItemRecord>);
-    const rows = measuredRows(draft, { stepIndex: 0 }, setupWith(["pnpm test"]));
-    expect(rows.map((row) => row.key)).not.toContain("checked");
+    // The engine sends the change and no risk for such an item (itemRisk); the card then has the Changed row alone.
+    const unrated = { ...record([], { commitsNothing: true, steps: [{ name: "Write", doneWhen: "you approve", attempts: [{ attempt: 1, checks: [] }] }] } as unknown as Partial<ItemRecord>), risk: undefined };
+    const rows = measuredRows(unrated, { stepIndex: 0 }, setupWith(["pnpm test"]));
+    expect(rows.map((row) => row.key)).toEqual(["changed"]);
     expect(rows.find((row) => row.key === "changed")?.text).toContain("this workflow commits nothing");
     expect(rows.find((row) => row.key === "changed")?.text).not.toContain("nothing committed yet");
   });

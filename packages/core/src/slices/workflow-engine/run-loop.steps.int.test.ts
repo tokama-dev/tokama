@@ -1033,7 +1033,53 @@ describe("run loop: the step before the commit runs the repo's checks, whatever 
       expect(item(document).finish?.worktreeRemoved).toBe(true);
     });
 
-    it("Discard works on the done item: it removes the kept worktree and its branch; a follow-up is refused while it is kept", SLOW, async () => {
+    describe("a file that git ignores, written where the staged tree does not show it", () => {
+      const REPORT = { "node_modules/report/findings.md": "the report\n" };
+      const kept = (id: ItemId) => readFileSync(join(worktreeDir(id), "node_modules/report/findings.md"), "utf8");
+
+      it("finish: [findings], last step on the agent's word: the item says the file stays, and the worktree is kept", SLOW, async () => {
+        const id = await start(engine(fakeRuntime([edits(REPORT)])), workflow([{ id: "build" }], { finish: ["findings"] }));
+        expect(item(id)).toMatchObject({ state: "done", outcome: { kind: "done", detail: "Findings delivered. Files that git ignores stay in the worktree; this workflow commits nothing." } });
+        expect(item(id).finish?.worktreeRemoved).toBeUndefined();
+        expect(kept(id)).toBe("the report\n");
+      });
+
+      it("finish: [document], last step you approve, Approve: the file is still there", SLOW, async () => {
+        const loop = engine(fakeRuntime([edits(REPORT)]));
+        const id = await start(loop, workflow([{ id: "write", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["document"] }));
+        await answer(loop, id, "approve");
+        expect(item(id).state).toBe("done");
+        expect(item(id).outcome?.detail).toContain("Files that git ignores stay in the worktree");
+        expect(kept(id)).toBe("the report\n");
+      });
+
+      it("finish: [findings], last step you approve, Done: the file is still there", SLOW, async () => {
+        const loop = engine(fakeRuntime([edits(REPORT)]));
+        const id = await start(loop, workflow([{ id: "build", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["findings"] }));
+        await answer(loop, id, "findings_done");
+        expect(item(id).outcome?.detail).toContain("Files that git ignores stay in the worktree");
+        expect(kept(id)).toBe("the report\n");
+      });
+
+      it("finish: [findings], last step you approve, Stop: the unused worktree is not removed while it holds the file", SLOW, async () => {
+        const loop = engine(fakeRuntime([edits(REPORT)]));
+        const id = await start(loop, workflow([{ id: "build", doneWhen: "you approve", maxAttempts: 3 }], { finish: ["findings"] }));
+        await answer(loop, id, "stop");
+        await loop.settled(id);
+        expect(item(id).state).toBe("stopped");
+        expect(item(id).finish?.worktreeRemoved).not.toBe(true);
+        expect(kept(id)).toBe("the report\n");
+      });
+
+      it("a read-only workflow still removes its worktree: what its steps wrote was put back", SLOW, async () => {
+        const read = workflow([{ id: "answer" }], { uses: { repos: { picked: "read", named: [] }, connections: [] }, finish: ["findings"] });
+        const id = await start(engine(fakeRuntime([says("Yes.\nHEADLINE: Yes.")])), read);
+        expect(item(id).finish?.worktreeRemoved).toBe(true);
+        expect(existsSync(worktreeDir(id))).toBe(false);
+      });
+    });
+
+    it("Discard works on the done item: it removes the kept worktree and its branch; an editing workflow takes no follow-up", SLOW, async () => {
       const loop = engine(fakeRuntime([edits(NOTE)]));
       const id = await start(loop, workflow([{ id: "build" }], { finish: ["findings"] }));
       expect(item(id).state).toBe("done");

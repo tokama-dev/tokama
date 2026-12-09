@@ -228,7 +228,7 @@ function leftoverView(item: Pick<ItemRecord, "outcome" | "finish" | "onDisk" | "
 }
 
 export function finishView(
-  item: Pick<ItemRecord, "outcome" | "finish" | "repoIds" | "privacy"> & Partial<Pick<ItemRecord, "steps" | "onDisk" | "reads">>,
+  item: Pick<ItemRecord, "outcome" | "finish" | "repoIds" | "privacy"> & Partial<Pick<ItemRecord, "steps" | "onDisk" | "reads" | "commitsNothing">>,
   setup: Setup | undefined,
 ): FinishView | undefined {
   if (item.outcome?.kind === "stopped" || item.outcome?.kind === "failed") return leftoverView(item);
@@ -318,7 +318,8 @@ export function finishView(
   rows.push({
     action: "discard",
     title: "Discard",
-    text: [committed ? "Deletes the worktree and the branch. The commit is lost." : "Deletes the worktree and the branch."],
+    // The only copy of what such an agent wrote is in the worktree.
+    text: [committed ? "Deletes the worktree and the branch. The commit is lost." : item.commitsNothing === true ? "Deletes the worktree and the branch. Files the agent wrote there are lost." : "Deletes the worktree and the branch."],
     button: { label: "Discard…", action: "discard", tone: "danger", disabled: busy },
     ...notice("discard"),
   });

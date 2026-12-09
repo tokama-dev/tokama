@@ -3,7 +3,7 @@
 // when they happen; the rating is made each time the item is read, so a changed rule needs no
 // migration. An investigation, an item that changed nothing and a failed or stopped item have no
 // risk.
-import type { ChangeSummary, Risk, StoredItem, StoredStep, WorkflowRecord, WorkflowStepDef } from "../../kernel/schemas/index.js";
+import { finishCommits, type ChangeSummary, type Risk, type StoredItem, type StoredStep, type WorkflowRecord, type WorkflowStepDef } from "../../kernel/schemas/index.js";
 import { risk, type RiskFacts } from "../integrity/index.js";
 import { countedAttempts, openDecisions } from "../items/index.js";
 import { attemptLimit } from "./counters.js";
@@ -38,9 +38,18 @@ function factsOf(item: StoredItem, workflow: WorkflowRecord | undefined, change:
   };
 }
 
-/** The change an item is judged by, and its risk; both absent when the item changed nothing or has no change to rate. */
+/**
+ * The change an item is judged by, and its risk; both absent when the item changed nothing or has no change to rate.
+ * An item whose workflow edits but commits nothing has its change and no risk: the rating judges what is committed,
+ * and such a workflow runs no check, so every change of it would rate high for that alone.
+ */
 export function itemRisk(item: StoredItem, workflow: WorkflowRecord | undefined): { change?: ChangeSummary; risk?: Risk } {
   const { outcome } = item;
+  if (workflow !== undefined && workflow.uses.repos.picked === "edit" && !finishCommits(workflow)) {
+    const open = openDecisions(item)[0];
+    const change = outcome !== undefined ? (outcome.kind === "done" ? outcome.change : undefined) : open?.kind === "plan_approval" && open.change !== undefined && open.change.files > 0 ? open.change : undefined;
+    return change === undefined ? {} : { change };
+  }
   if (outcome !== undefined) {
     if (outcome.kind !== "done") return {};
     if ((outcome.commits?.length ?? 0) === 0) return outcome.change === undefined ? {} : { change: outcome.change };

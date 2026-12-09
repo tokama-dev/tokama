@@ -1,5 +1,5 @@
 // Warnings: a workflow that loads and runs, but does something the engineer may not expect.
-import { checksBeforeCommitStep, type WorkflowRecord } from "../../kernel/schemas/index.js";
+import { checksBeforeCommitStep, finishCommits, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import type { WorkflowProblem } from "./validate.js";
 
 /** A warning with its line, as the screens show it: "Line 14: ...". */
@@ -12,6 +12,8 @@ export const lineWarning = (warning: WorkflowProblem): string => `Line ${warning
  * checks itself.
  */
 export function workflowWarnings(record: WorkflowRecord): string[] {
+  // Nothing is committed, so no step has "only checked work" to be left out of.
+  if (!finishCommits(record)) return [];
   const last = record.steps.findLastIndex((step) => step.doneWhen === "checks pass");
   if (last === -1) return [];
   const before = checksBeforeCommitStep(record);

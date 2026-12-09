@@ -110,6 +110,13 @@ describe("finishView: a stopped or failed item", () => {
 });
 
 describe("finishView: the offer", () => {
+  it("says the agent's files are lost on Discard for a workflow that commits nothing, with no commit to lose", () => {
+    const kept = { ...finishable, commitsNothing: true, outcome: { kind: "done", detail: "Findings delivered. 2 files changed in the worktree; this workflow commits nothing." } } as ItemRecord;
+    const view = offer(finishView(kept, setup));
+    expect(view.rows.map((row) => row.title)).toEqual(["Discard"]);
+    expect(flat(view.rows[0]!.text)).toBe("Deletes the worktree and the branch. Files the agent wrote there are lost.");
+  });
+
   it("names the branch, and offers Merge into the base branch, Open PR with its push target, and Discard", () => {
     const view = offer(finishView(finishable, setup));
     expect(view.branch).toBe("tokama/0b9f3c1e");

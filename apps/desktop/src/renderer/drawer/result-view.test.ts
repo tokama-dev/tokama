@@ -94,8 +94,9 @@ describe("the facts of a done item", () => {
     const ended = { kind: "done", detail: "Findings delivered. 2 files changed in the worktree; this workflow commits nothing." };
     const notes = item([plan, build], { commitsNothing: true, outcome: ended });
 
-    it("has no Checked row, no Risk row and no warning, and the findings still read as delivered", () => {
-      const view = resultView(notes, setup);
+    it("has no Checked row and no warning, shows the Changed row as the engine sends it (a change, no risk), and the findings still read as delivered", () => {
+      const view = resultView({ ...notes, change: { files: 2, added: 9, removed: 1 } } as ItemRecord, setup);
+      expect(view.rows.find((row) => row.key === "changed")?.text).toContain("2 files");
       expect(view.rows.map((row) => row.key)).not.toContain("checked");
       expect(view.rows.map((row) => row.key)).not.toContain("risk");
       expect(view.rows.some((row) => row.mark?.symbol === "!")).toBe(false);

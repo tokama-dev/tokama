@@ -445,6 +445,23 @@ describe("toItemRecord", () => {
       ]);
       expect(toItemRecord(item)!.decision).not.toHaveProperty("laterChecks");
     });
+
+    it("rates no risk for a workflow that commits nothing, and still serves its change; the same approval in a workflow that commits is rated", () => {
+      const approval = (shape: Shape) =>
+        toItemRecord(
+          append(created(shape), [
+            { type: "step_started", stepId: FIX },
+            { type: "attempt_started", stepId: FIX, attempt: 1 },
+            { type: "attempt_ended", stepId: FIX, attempt: 1, result: "passed" },
+            { type: "decision_opened", decisionId: DECISION, kind: "plan_approval", stepId: FIX, choices: [{ id: "approve", label: "Approve" }], tree: "a".repeat(40), change: { files: 3, added: 40, removed: 8 } },
+          ]),
+        )!;
+      const rated = approval({ doneWhens: ["you approve", "agent finishes"], finish: ["commit"] });
+      expect(rated.risk).toMatchObject({ level: "high", reasons: ["no_checks"] });
+      const unrated = approval({ doneWhens: ["you approve", "agent finishes"], finish: ["document"] });
+      expect(unrated.change).toMatchObject({ files: 3 });
+      expect(unrated).not.toHaveProperty("risk");
+    });
   });
 
   describe("laterChecks on the approval of a step you approve", () => {

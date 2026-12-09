@@ -2754,6 +2754,19 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
   };
 
   /**
+   * Whether an automatic removal of the worktree must wait for the engineer: the workflow may edit, commits
+   * nothing, and its worktree holds a file that git ignores (a report in an ignored folder), or git cannot say.
+   * The staged tree never shows such a file, and nothing else keeps it. A read-only workflow's worktree holds
+   * none of the agent's: what its steps wrote was put back. A workflow that commits keeps the rule it had,
+   * where the setup command's own ignored files (installed dependencies) are not worth a kept worktree.
+   */
+  const keepsIgnored = async (workflow: WorkflowRecord, worktree: Worktree): Promise<boolean> => {
+    if (readsOnly(workflow) || finishCommits(workflow)) return false;
+    const ignored = await git.hasIgnored(worktree.path);
+    return !ignored.ok || ignored.value;
+  };
+
+  /**
    * A workflow that commits nothing ends done with the answer. When the tree still equals the base
    * the worktree is of no use and the finisher's own discard removes it; files the agent changed
    * anyway are never committed, and the worktree stays for the engineer to look at.
@@ -2779,6 +2792,11 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
     }
     // The worktree is removed only while the tree is still the base: nothing is lost.
     if (!baseTree.ok || baseTree.value !== staged.value) return fail("Cannot confirm that the worktree holds no change.");
+    // A tree equal to the base does not show a file that git ignores. A workflow that may edit keeps its worktree while one is there.
+    if (await keepsIgnored(ctx.workflow, worktree)) {
+      append(item.id, [{ type: "item_ended", outcome: "done", detail: detail(`${ctx.workflow.finish.includes("findings") ? FINDINGS_DELIVERED : "Finished: the output is the result."} Files that git ignores stay in the worktree; this workflow commits nothing.`) }]);
+      return WAIT;
+    }
     append(item.id, [{ type: "item_ended", outcome: "done", detail: ctx.workflow.finish.includes("findings") ? FINDINGS_DELIVERED : "Nothing changed: the output is the result." }]);
     const removed = finisher.start(item.id, "discard");
     if (!removed.ok) deps.log?.(`item ${item.id}: the unused worktree was not removed: ${removed.error.message}`);
@@ -2803,6 +2821,7 @@ export function createRunLoop(deps: RunLoopDeps): RunLoop {
       stage(itemId, worktree),
     ]);
     if (!tip.ok || tip.value !== worktree.baseCommit || !baseTree.ok || !staged.ok || staged.value !== baseTree.value) return;
+    if (await keepsIgnored(ctx.workflow, worktree)) return;
     const removed = finisher.start(itemId, "discard");
     if (!removed.ok) deps.log?.(`item ${itemId}: the unused worktree was not removed: ${removed.error.message}`);
   };

@@ -35,6 +35,12 @@ describe("workflowWarnings", () => {
     expect(workflowWarnings(workflow(["build", "checks pass"], ["polish", "you approve"], ["review", "reviewer approves"]))).toEqual([]);
   });
 
+  it("says nothing for a workflow that commits nothing, whatever follows its checks", () => {
+    const flow = workflow(["build", "checks pass"], ["polish", "agent finishes"], ["docs", "agent finishes"]);
+    for (const finish of [["findings"], ["document"], ["outside-changes"]]) expect(workflowWarnings({ ...flow, finish } as WorkflowRecord)).toEqual([]);
+    expect(workflowWarnings({ ...flow, finish: ["findings", "commit"] } as WorkflowRecord)).toHaveLength(1);
+  });
+
   it("has nothing to say about a reviewer after the checks, a plan before them, or a workflow without checks", () => {
     expect(workflowWarnings(workflow(["plan", "you approve"], ["build", "checks pass"], ["review", "reviewer approves"]))).toEqual([]);
     expect(workflowWarnings(workflow(["build", "agent finishes"]))).toEqual([]);
