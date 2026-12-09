@@ -986,7 +986,7 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
    * The `.gitattributes` files that git reads from the worktree when it stages, but that the staged tree will not hold: one that is
    * ignored, or flagged skip-worktree. Only the folders that hold a staged path matter (the base tree's and the untracked files'), and
    * each is asked with `lstat` on the name git opens, so a case variant on a case-insensitive disk is found too. The staged tree holds
-   * a file of the base tree and an untracked one; a tracked file the worktree lacks is dropped by `add -A` before attributes are read.
+   * a file of the base tree and an untracked one; a tracked file the worktree lacks was taken out of the scratch index before `add -A`.
    */
   async function hiddenAttributes(repo: string, base: BaseListing, untracked: readonly string[], skipWorktree: readonly string[]): Promise<GitResult<string[]>> {
     const isAttributes = (path: string) => path === ".gitattributes" || path.endsWith("/.gitattributes");
@@ -1368,6 +1368,21 @@ function build(options: GitOptions, fixedEnv: Readonly<Record<string, string>>, 
           if (baseGitlinks.size > OBJECT_CACHE_SIZE) baseGitlinks.delete(baseGitlinks.keys().next().value!);
         }
         const links = listing.value.links;
+        // A tracked `.gitattributes` that the worktree lacks: while `add -A` stages an earlier path, git reads the scratch index's copy of it and keeps those attributes for the rest of the run, though the tree will not hold the file. It leaves the index first.
+        const gone: string[] = [];
+        for (const name of listing.value.attributes) {
+          if (skipWorktree.includes(name)) continue;
+          const kept = await lstat(join(repo, ...name.split("/"))).then(
+            () => true,
+            (cause: unknown) => (hasCode(cause, "ENOENT") || hasCode(cause, "ENOTDIR") ? false : cause),
+          );
+          if (kept === false) gone.push(name);
+          else if (kept !== true) return err({ reason: "failed", args: ["lstat"], exitCode: null, message: `cannot read ${name}: ${kept instanceof Error ? kept.message : String(kept)}` });
+        }
+        if (gone.length > 0) {
+          const removed = await git(repo, ["update-index", "--force-remove", "-z", "--stdin"], env, gone.map((name) => `${name}\0`).join(""));
+          if (!removed.ok) return removed;
+        }
         const added = await git(repo, [...inTree, "add", "-A", ...leaveGitlinks(links)], env);
         if (!added.ok) return added;
         // `add` read the attributes from the worktree. A `.gitattributes` there that the tree will not hold would apply now and not at Finish.

@@ -874,6 +874,23 @@ describe("API on a real repo", () => {
       expect(value(await git.stageTree(repo, base, [".gitattributes"]))).toEqual({ kind: "ignored-attributes", paths: [".gitattributes"] });
     });
 
+    it("a deleted tracked .gitattributes does not apply to the rest of the run, even when an earlier tracked path is staged first", SLOW, async () => {
+      // `.editorconfig` sorts before `.gitattributes`: without the removal, git reads the deleted file's index copy at it and keeps its rules.
+      write(join(repo, ".editorconfig"), "root = true\n");
+      mkdirSync(join(repo, "d"));
+      write(join(repo, "d", "x.sh"), "one\ntwo\n");
+      write(join(repo, ".gitattributes"), "* -text\n");
+      await plain(repo, "add", "-A");
+      await plain(repo, "commit", "-q", "-m", "attributes and editorconfig");
+      const base = (await plain(repo, "rev-parse", "HEAD")).trim();
+      rmSync(join(repo, ".gitattributes"));
+      write(join(repo, "d", ".gitattributes"), "x.sh eol=crlf\n");
+      write(join(repo, "d", "x.sh"), "one\r\ntwo\n");
+      const tree = treeOf(value(await git.stageTree(repo, base, [])));
+      // `eol=crlf` alone normalises the file to LF at `add`: "one\ntwo\n" is 8 bytes (the mixed blob would be 9).
+      expect(await blobOf(tree, "d/x.sh")).toBe(8);
+    });
+
     it("a tracked .gitattributes deleted in the worktree gives a tree without it, and its attributes do not apply", SLOW, async () => {
       const base = await baseWithAttributes();
       rmSync(join(repo, ".gitattributes"));
