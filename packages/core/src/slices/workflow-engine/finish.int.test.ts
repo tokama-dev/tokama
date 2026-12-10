@@ -48,10 +48,11 @@ const WORKFLOW = WorkflowRecordSchema.parse({
 });
 
 /** Plain git for fixtures and assertions; the developer's own config is not read. Resolves to stdout, trimmed. */
-async function tryGit(cwd: string, ...args: string[]): Promise<{ code: number | null; out: string; error: string }> {
+const tryGit = (cwd: string, ...args: string[]) => tryGitAt(root, cwd, ...args);
+async function tryGitAt(homeDir: string, cwd: string, ...args: string[]): Promise<{ code: number | null; out: string; error: string }> {
   const out: string[] = [];
   const error: string[] = [];
-  const runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: root } });
+  const runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: homeDir } });
   const result = await runner.run({
     command: { argv: ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args] },
     cwd,
@@ -115,14 +116,17 @@ beforeAll(async () => {
   mkdirSync(path);
   writeFileSync(join(path, "greeting.txt"), "helo world\n");
   writeFileSync(join(path, "notes.txt"), "one\n");
-  root = seedRoot;
-  await plain(path, "init", "-q", "-b", "main");
-  await plain(path, "add", "-A");
-  await plain(path, "commit", "-q", "-m", "seed");
-  await plain(path, "config", "user.name", "Test");
-  await plain(path, "config", "user.email", "test@example.com");
-  await plain(seedRoot, "init", "-q", "--bare", join(seedRoot, "remote.git"));
-  await plain(path, "remote", "add", "origin", ORIGIN);
+  const seedGit = async (cwd: string, ...args: string[]) => {
+    const run = await tryGitAt(seedRoot, cwd, ...args);
+    if (run.code !== 0) throw new Error(`git ${args.join(" ")}: ${run.error}`);
+  };
+  await seedGit(path, "init", "-q", "-b", "main");
+  await seedGit(path, "add", "-A");
+  await seedGit(path, "commit", "-q", "-m", "seed");
+  await seedGit(path, "config", "user.name", "Test");
+  await seedGit(path, "config", "user.email", "test@example.com");
+  await seedGit(seedRoot, "init", "-q", "--bare", join(seedRoot, "remote.git"));
+  await seedGit(path, "remote", "add", "origin", ORIGIN);
 }, SLOW.timeout);
 
 afterAll(() => rmSync(seedRoot, { recursive: true, force: true }));

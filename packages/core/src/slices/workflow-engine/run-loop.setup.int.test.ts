@@ -29,10 +29,11 @@ describe("run loop: a step you approve says no change is needed", () => {
   };
 
   // Tests that only read the prompts the agent was sent share one run per workflow shape: the first
-  // of them makes the run, the others read the same calls. The repo's checks are part of the shape.
+  // of them makes the run, the others read the same calls. The repo's whole config, but not its
+  // path (a fresh folder per test), is part of the shape.
   const runs = new Map<string, Promise<unknown>>();
   const shared = <T>(shape: string, run: () => Promise<T>): Promise<T> => {
-    const key = `${shape}|${repo.checks.join(";")}`;
+    const key = `${shape}|${JSON.stringify({ ...repo, path: undefined })}`;
     if (!runs.has(key)) runs.set(key, run());
     return runs.get(key) as Promise<T>;
   };
