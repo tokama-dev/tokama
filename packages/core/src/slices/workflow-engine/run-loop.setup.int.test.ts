@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFil
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentRuntime } from "../../kernel/ports/index.js";
-import { type ItemId, parseWorkflowRecord } from "../../kernel/schemas/index.js";
+import { type ItemId, parseWorkflowRecord, type WorkflowRecord } from "../../kernel/schemas/index.js";
 import type { Agent } from "../config/index.js";
 import { ItemStore, openDecisions } from "../items/index.js";
 import { EVIDENCE_MARKS_RULE, FINDINGS_RULE, FLAGS_RULE, HEADLINE_RULE, MUST_RULE, PLAN_RULE, REVIEWER_HEADLINE_RULE } from "./headline.js";
@@ -28,19 +28,32 @@ describe("run loop: a step you approve says no change is needed", () => {
     return start(current, tpl);
   };
 
+  // Tests that only read the prompts the agent was sent share one run per workflow shape: the first
+  // of them makes the run, the others read the same calls. The repo's checks are part of the shape.
+  const runs = new Map<string, Promise<unknown>>();
+  const shared = <T>(shape: string, run: () => Promise<T>): Promise<T> => {
+    const key = `${shape}|${repo.checks.join(";")}`;
+    if (!runs.has(key)) runs.set(key, run());
+    return runs.get(key) as Promise<T>;
+  };
+  const sharedRun = (shape: string, tpl: () => WorkflowRecord, script: readonly Behavior[]) =>
+    shared(shape, async () => {
+      const runtime = fakeRuntime(script);
+      await start(engine(runtime), tpl());
+      return runtime;
+    });
+  /** The prompts of a step you approve with a step after it, of one with none, and of the steps around one. */
+  const planFirst = () => sharedRun("plan then build", PLAN_BUILD, [says(ANSWER)]);
+  const planLast = () => sharedRun("plan only", () => workflow([{ id: "plan", doneWhen: "you approve" }]), [says(ANSWER)]);
+  const planSecond = () => sharedRun("build then plan", () => workflow([{ id: "build" }, { id: "plan", doneWhen: "you approve" }]), [edits(FIXED)]);
+  const reviewSecond = () =>
+    sharedRun("build then review", () => workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]), [says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
+
   it("only a step you approve with a step after it is asked for the line", SLOW, async () => {
-    const runtime = fakeRuntime([says(ANSWER)]);
-    await started(runtime);
-    expect(runtime.calls[0]?.request.prompt).toContain("NO_CHANGE: yes");
-    const last = fakeRuntime([says(ANSWER)]);
-    await started(last, workflow([{ id: "plan", doneWhen: "you approve" }]));
-    expect(last.calls[0]?.request.prompt).not.toContain("NO_CHANGE");
-    const first = fakeRuntime([edits(FIXED)]);
-    await started(first, workflow([{ id: "build" }, { id: "plan", doneWhen: "you approve" }]));
-    expect(first.calls[0]?.request.prompt).not.toContain("NO_CHANGE");
-    const reviewed = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
-    await started(reviewed, workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));
-    expect(reviewed.calls.every((call) => !call.request.prompt.includes("NO_CHANGE"))).toBe(true);
+    expect((await planFirst()).calls[0]?.request.prompt).toContain("NO_CHANGE: yes");
+    expect((await planLast()).calls[0]?.request.prompt).not.toContain("NO_CHANGE");
+    expect((await planSecond()).calls[0]?.request.prompt).not.toContain("NO_CHANGE");
+    expect((await reviewSecond()).calls.every((call) => !call.request.prompt.includes("NO_CHANGE"))).toBe(true);
   });
 
   it("with the line and no changed file, the card proposes finishing: no Approve, the attempt records it", SLOW, async () => {
@@ -137,8 +150,7 @@ describe("run loop: a step you approve says no change is needed", () => {
     const lines = (messages: string[]) => ({ log: (message: string) => messages.push(message) });
 
     it("only a step you approve with a step after it is asked for it; every other prompt is as before", SLOW, async () => {
-      const plan = fakeRuntime([says(PLAN)]);
-      await started(plan);
+      const plan = await planFirst();
       expect(plan.calls[0]?.request.prompt).toContain("CHOICE: <what was open>");
       expect(plan.calls[0]?.request.prompt).toContain("REACH: services |");
       // The rules come in the order headline, plan, no change.
@@ -146,12 +158,9 @@ describe("run loop: a step you approve says no change is needed", () => {
       expect(prompt.indexOf("HEADLINE: <one line")).toBeLessThan(prompt.indexOf("CHOICE: <what was open>"));
       expect(prompt.indexOf("CHOICE: <what was open>")).toBeLessThan(prompt.indexOf("NO_CHANGE: yes"));
 
-      const last = fakeRuntime([says(PLAN)]);
-      await started(last, workflow([{ id: "plan", doneWhen: "you approve" }]));
-      const first = fakeRuntime([edits(FIXED)]);
-      await started(first, workflow([{ id: "build" }, { id: "plan", doneWhen: "you approve" }]));
-      const reviewed = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
-      await started(reviewed, workflow([{ id: "build" }, { id: "review", agentId: "reviewer", doneWhen: "reviewer approves", ifChangesRequested: { action: "ask" } }]));
+      const last = await planLast();
+      const first = await planSecond();
+      const reviewed = await reviewSecond();
       for (const runtime of [last, first, reviewed]) expect(runtime.calls.every((call) => !call.request.prompt.includes("CHOICE:") && !call.request.prompt.includes(PLAN_RULE))).toBe(true);
       // The last step's prompt ends with the headline rule alone, as before.
       expect(last.calls[0]?.request.prompt).toContain(HEADLINE_RULE);
@@ -268,11 +277,19 @@ describe("run loop: a step you approve says no change is needed", () => {
       workflow(steps, { finish, uses: { repos: { picked: "read", named: [] }, connections: [] } });
     const withReviewer = (builder: AgentRuntime, reviewer: AgentRuntime, messages: string[] = []) => engine(builder, { runtime: (a) => (a.id === "reviewer" ? reviewer : builder), ...lines(messages) });
 
+    // The prompts of a builder and its reviewer, and of the two steps of a findings workflow, are read by more than one test.
+    const reviewRun = () =>
+      shared("build then reviewer", async () => {
+        const builder = fakeRuntime([edits(FIXED)]);
+        const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
+        await start(withReviewer(builder, reviewer), REVIEW_WORKFLOW());
+        return { builder, reviewer };
+      });
+    const findingsTwoSteps = () => sharedRun("findings in two steps", () => FINDINGS_WORKFLOW([{ id: "look" }, { id: "answer" }]), [says("Looked.\nHEADLINE: x"), says(FOUND)]);
+
     it("a reviewer is asked for MUST lines above the verdict line, and no other step is", SLOW, async () => {
       setRepo({ ...repo, checks: [] });
-      const builder = fakeRuntime([edits(FIXED)]);
-      const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
-      await start(withReviewer(builder, reviewer), REVIEW_WORKFLOW());
+      const { builder, reviewer } = await reviewRun();
       const prompt = reviewer.calls[0]!.request.prompt;
       expect(prompt).toContain(REVIEWER_HEADLINE_RULE + MUST_RULE + FLAGS_RULE + VERDICT_RULE);
       expect(prompt.indexOf("MUST: <where")).toBeLessThan(prompt.indexOf("VERDICT: approve"));
@@ -285,8 +302,7 @@ describe("run loop: a step you approve says no change is needed", () => {
       expect(last.calls[0]!.request.prompt).toContain(HEADLINE_RULE + FINDINGS_RULE);
       expect(last.calls[0]!.request.prompt).toContain("EVIDENCE: <one of the four starts below> <where");
 
-      const two = fakeRuntime([says("Looked.\nHEADLINE: x"), says(FOUND)]);
-      await start(engine(two), FINDINGS_WORKFLOW([{ id: "look" }, { id: "answer" }]));
+      const two = await findingsTwoSteps();
       expect(two.calls[0]!.request.prompt).not.toMatch(/EVIDENCE:|NEXT:/);
       expect(two.calls[1]!.request.prompt).toContain(FINDINGS_RULE);
 
@@ -301,8 +317,7 @@ describe("run loop: a step you approve says no change is needed", () => {
 
     // A user-written workflow (no built-in) with no word about marks in its text: the marks come from Tokama.
     it("every agent step of a findings workflow is told the four marks: the last with FINDINGS_RULE, earlier ones with EVIDENCE_MARKS_RULE; a reviewer step and a commit workflow get neither", SLOW, async () => {
-      const two = fakeRuntime([says("Looked.\nHEADLINE: x"), says(FOUND)]);
-      await start(engine(two), FINDINGS_WORKFLOW([{ id: "look" }, { id: "answer" }]));
+      const two = await findingsTwoSteps();
       expect(two.calls[0]!.request.prompt).toContain(HEADLINE_RULE + EVIDENCE_MARKS_RULE);
       expect(two.calls[0]!.request.prompt).not.toContain(FINDINGS_RULE);
       expect(two.calls[1]!.request.prompt).toContain(HEADLINE_RULE + FINDINGS_RULE);
@@ -372,8 +387,7 @@ describe("run loop: a step you approve says no change is needed", () => {
       startsWith(after(early, 0, "look"), RULES.HEADLINE + RULES.EVIDENCE_MARKS + RULES.ASK);
 
       // Plan and build's Review: the reviewer's headline rule, the must-fix rule, the verdict rule last.
-      const reviewer = fakeRuntime([says("Fine.\nHEADLINE: ok\nVERDICT: approve")]);
-      await start(withReviewer(fakeRuntime([edits(FIXED)]), reviewer), REVIEW_WORKFLOW());
+      const { reviewer } = await reviewRun();
       startsWith(after(reviewer, 0, "review"), RULES.REVIEWER_HEADLINE + RULES.MUST + RULES.FLAGS + RULES.VERDICT);
     });
 

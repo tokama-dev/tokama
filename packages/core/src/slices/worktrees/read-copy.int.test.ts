@@ -1,7 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
@@ -25,8 +25,8 @@ async function plain(cwd: string, ...args: string[]): Promise<string> {
   return out.join("\n").replace(/\n+$/, "");
 }
 
-async function repoWith(name: string, files: Record<string, string>): Promise<string> {
-  const path = join(root, name);
+async function repoWith(name: string, files: Record<string, string>, parent = root): Promise<string> {
+  const path = join(parent, name);
   mkdirSync(path);
   await plain(path, "init", "-q", "-b", "main");
   await plain(path, "config", "user.name", "Test");
@@ -51,13 +51,30 @@ async function setup(): Promise<{ folder: string; copy: ReadCopy }> {
   return { folder, copy: { repoPath: payments, path: readCopyPath(folder, "payments-api"), commit } };
 }
 
-beforeEach(async () => {
+// The two repos every test starts from are made once per file and copied: a fresh repo costs five
+// git processes, the copy none. Git refreshes the copied index on first use.
+let seedRoot: string;
+
+beforeAll(async () => {
+  seedRoot = realpathSync(mkdtempSync(join(tmpdir(), "tokama-read-copy-seed-")));
+  home = join(seedRoot, "home");
+  mkdirSync(home);
+  await repoWith("orders-api", { "a.txt": "one\n" }, seedRoot);
+  await repoWith("payments-api", { "schema.sql": "name varchar(40)\n" }, seedRoot);
+}, SLOW.timeout);
+afterAll(() => {
+  rmSync(seedRoot, { recursive: true, force: true });
+});
+
+beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-read-copy-test-")));
   home = join(root, "home");
   mkdirSync(home);
-  const path = await repoWith("orders-api", { "a.txt": "one\n" });
+  const path = join(root, "orders-api");
+  payments = join(root, "payments-api");
+  cpSync(join(seedRoot, "orders-api"), path, { recursive: true });
+  cpSync(join(seedRoot, "payments-api"), payments, { recursive: true });
   orders = { path, baseBranch: "main", worktreeFolder: ".tokama/wt" };
-  payments = await repoWith("payments-api", { "schema.sql": "name varchar(40)\n" });
   git = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
 }, SLOW.timeout);
 afterEach(() => {
