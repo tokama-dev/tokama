@@ -1,8 +1,8 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGit, type CrlfConfig, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import { differingFiles } from "./checkout-check.js";
@@ -65,10 +65,15 @@ async function commit(files: Record<string, string | null>): Promise<string> {
   return plain("rev-parse", "HEAD");
 }
 
-beforeEach(async () => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-checkout-check-")));
-  home = join(root, "home");
-  repo = join(root, "orders-api");
+// The repo every test starts from (two commits) is made once per file and copied: it costs eleven
+// git processes, the copy none. Git refreshes the copied index on first use. The link keeps its
+// relative target (verbatimSymlinks), so it still points into the copy.
+let seedRoot: string;
+
+beforeAll(async () => {
+  seedRoot = realpathSync(mkdtempSync(join(tmpdir(), "tokama-checkout-check-seed-")));
+  home = join(seedRoot, "home");
+  repo = join(seedRoot, "orders-api");
   mkdirSync(home);
   mkdirSync(repo);
   await plain("init", "-q", "-b", "main");
@@ -89,6 +94,17 @@ beforeEach(async () => {
   await plain("add", "-A");
   await plain("commit", "-q", "-m", "second");
   second = await plain("rev-parse", "HEAD");
+}, SLOW.timeout);
+afterAll(() => {
+  rmSync(seedRoot, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-checkout-check-")));
+  home = join(root, "home");
+  repo = join(root, "orders-api");
+  mkdirSync(home);
+  cpSync(join(seedRoot, "orders-api"), repo, { recursive: true, verbatimSymlinks: true });
   git = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home, GIT_CONFIG_NOSYSTEM: "1" } }) });
   // The config read resolves `~` and the default attributes file from the HOME of the process, which git gets too.
   vi.stubEnv("HOME", home);

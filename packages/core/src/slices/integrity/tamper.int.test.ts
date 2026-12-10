@@ -1,7 +1,7 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import { protectedSet, type ProtectedSet, sharedGitHashes, tamperChanges } from "./index.js";
@@ -65,19 +65,35 @@ async function changesAfter(change: () => unknown) {
   return tamperChanges(before, after);
 }
 
+// The repo every test starts from is made once per file and copied: a fresh repo costs five git
+// processes, the copy none. Git refreshes the copied index on first use. The worktree is added per
+// test, because git records its absolute path.
+let seedRoot: string;
+
+beforeAll(async () => {
+  seedRoot = realpathSync(mkdtempSync(join(tmpdir(), "tokama-integrity-seed-")));
+  home = join(seedRoot, "home");
+  const seed = join(seedRoot, "orders-api");
+  mkdirSync(home);
+  mkdirSync(seed);
+  await plain(seed, "init", "-q", "-b", "main");
+  await plain(seed, "config", "user.name", "Test");
+  await plain(seed, "config", "user.email", "test@example.com");
+  for (const [path, content] of Object.entries(SEED)) write(join(seed, path), content);
+  await plain(seed, "add", "-A");
+  await plain(seed, "commit", "-q", "-m", "seed");
+  appendFileSync(join(seed, ".git", "info", "exclude"), "/.tokama/wt/\n");
+}, SLOW.timeout);
+afterAll(() => {
+  rmSync(seedRoot, { recursive: true, force: true });
+});
+
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-integrity-test-")));
   home = join(root, "home");
   repo = join(root, "orders-api");
   mkdirSync(home);
-  mkdirSync(repo);
-  await plain(repo, "init", "-q", "-b", "main");
-  await plain(repo, "config", "user.name", "Test");
-  await plain(repo, "config", "user.email", "test@example.com");
-  for (const [path, content] of Object.entries(SEED)) write(join(repo, path), content);
-  await plain(repo, "add", "-A");
-  await plain(repo, "commit", "-q", "-m", "seed");
-  appendFileSync(join(repo, ".git", "info", "exclude"), "/.tokama/wt/\n");
+  cpSync(join(seedRoot, "orders-api"), repo, { recursive: true });
   git = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
   wt = join(repo, ".tokama", "wt", "0b9f12ab");
   mkdirSync(dirname(wt), { recursive: true });

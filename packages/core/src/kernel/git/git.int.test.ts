@@ -1,7 +1,7 @@
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { manualClock, type Clock } from "../clock/index.js";
 import { createProcessRunner, type ProcessRunner, type RunRequest, type RunResult } from "../process/index.js";
 import {
@@ -94,18 +94,33 @@ function value<T>(result: { ok: true; value: T } | { ok: false; error: unknown }
   return result.value;
 }
 
-beforeEach(async () => {
+// The repo every test starts from is made once per file and copied: a fresh repo costs five git
+// processes, the copy none. Git refreshes the copied index on first use.
+let seedRoot: string;
+
+beforeAll(async () => {
+  seedRoot = realpathSync(mkdtempSync(join(tmpdir(), "tokama-git-seed-")));
+  home = join(seedRoot, "home");
+  const seed = join(seedRoot, "repo");
+  for (const dir of [home, seed]) mkdirSync(dir);
+  await plain(seed, "init", "-q", "-b", "main");
+  await plain(seed, "config", "user.name", "Test");
+  await plain(seed, "config", "user.email", "test@example.com");
+  write(join(seed, "a.txt"), "one\n");
+  await plain(seed, "add", "-A");
+  await plain(seed, "commit", "-q", "-m", "seed");
+}, SLOW.timeout);
+afterAll(() => {
+  rmSync(seedRoot, { recursive: true, force: true });
+});
+
+beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-git-test-")));
   home = join(root, "home");
   repo = join(root, "repo");
   markers = join(root, "markers");
-  for (const dir of [home, repo, markers]) mkdirSync(dir);
-  await plain(repo, "init", "-q", "-b", "main");
-  await plain(repo, "config", "user.name", "Test");
-  await plain(repo, "config", "user.email", "test@example.com");
-  write(join(repo, "a.txt"), "one\n");
-  await plain(repo, "add", "-A");
-  await plain(repo, "commit", "-q", "-m", "seed");
+  for (const dir of [home, markers]) mkdirSync(dir);
+  cpSync(join(seedRoot, "repo"), repo, { recursive: true });
   git = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
 }, SLOW.timeout);
 afterEach(() => {

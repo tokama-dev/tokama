@@ -2,12 +2,12 @@
 // home, and a scripted agent runtime in place of Claude Code. Start, checks and commit; a
 // decision; stop; and a restart while a step runs.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connect, type EngineClient } from "@tokama/client";
 import { type AgentCallRequest, type AgentRuntime, type CommandInput, createGit, createProcessRunner, type ItemRecord, MAX_INPUT_REPLY_CHARS, MAX_MESSAGE_BYTES, type ProcessTable } from "@tokama/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { startEngine } from "../engine.js";
 import { tempEngineDir, testApprover, waitFor } from "../testing/helpers.js";
 import type { HealthChecks } from "./health.js";
@@ -65,11 +65,13 @@ const git = (...args: string[]) => {
   return run.stdout.trim();
 };
 
-beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), "tk-real-")));
-  home = join(root, "home");
-  repoPath = join(root, "orders-api");
-  mkdirSync(home);
+// The repo every test starts from is made once per file and copied: a fresh repo costs five git
+// processes, the copy none. Git refreshes the copied index on first use.
+let seedRoot: string;
+
+beforeAll(() => {
+  seedRoot = realpathSync(mkdtempSync(join(tmpdir(), "tk-real-seed-")));
+  repoPath = join(seedRoot, "orders-api");
   mkdirSync(repoPath);
   writeFileSync(join(repoPath, "greeting.txt"), "helo world\n");
   writeFileSync(join(repoPath, "check.sh"), "grep -qx 'hello world' greeting.txt\n");
@@ -102,6 +104,18 @@ finish: [commit]
   // Tokama commits with the repo's identity; a CI runner has no global one.
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.com");
+}, SLOW.timeout);
+
+afterAll(() => {
+  rmSync(seedRoot, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "tk-real-")));
+  home = join(root, "home");
+  repoPath = join(root, "orders-api");
+  mkdirSync(home);
+  cpSync(join(seedRoot, "orders-api"), repoPath, { recursive: true });
   writeFileSync(join(home, "repos.yaml"), `format: 1\nrepos:\n  - id: orders-api\n    path: ${repoPath}\n    base_branch: main\n    checks: ["sh check.sh"]\n`);
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
 });

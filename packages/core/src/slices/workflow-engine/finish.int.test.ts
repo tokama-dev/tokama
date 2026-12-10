@@ -3,11 +3,11 @@
 // restart while an action runs. No real remote or pull request is ever touched: origin names a
 // GitHub URL that the repo's own `insteadOf` sends to the bare repo, and gh is a shell script.
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname as dirnameOf, join } from "node:path";
 import { deflateSync } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { manualClock } from "../../kernel/clock/index.js";
 import { createGit, MERGE_BASE_GIT_VERSION, type Git } from "../../kernel/git/index.js";
 import { gitAtLeast } from "../../kernel/git/testing/installed-git.js";
@@ -48,10 +48,11 @@ const WORKFLOW = WorkflowRecordSchema.parse({
 });
 
 /** Plain git for fixtures and assertions; the developer's own config is not read. Resolves to stdout, trimmed. */
-async function tryGit(cwd: string, ...args: string[]): Promise<{ code: number | null; out: string; error: string }> {
+const tryGit = (cwd: string, ...args: string[]) => tryGitAt(root, cwd, ...args);
+async function tryGitAt(homeDir: string, cwd: string, ...args: string[]): Promise<{ code: number | null; out: string; error: string }> {
   const out: string[] = [];
   const error: string[] = [];
-  const runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: root } });
+  const runner = createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: homeDir } });
   const result = await runner.run({
     command: { argv: ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args] },
     cwd,
@@ -105,25 +106,43 @@ exit 1
 const ghCalls = () => (existsSync(join(ghDir, "calls.log")) ? readFileSync(join(ghDir, "calls.log"), "utf8") : "");
 const ghMode = (mode: string) => writeFileSync(join(ghDir, "mode"), mode);
 
+// The repo and the empty bare remote every test starts from are made once per file and copied: the
+// git processes of a fresh repo cost more than the files. Git refreshes the copied index on first use.
+let seedRoot: string;
+
+beforeAll(async () => {
+  seedRoot = realpathSync(mkdtempSync(join(tmpdir(), "pr-55-finish-seed-")));
+  const path = join(seedRoot, "orders-api");
+  mkdirSync(path);
+  writeFileSync(join(path, "greeting.txt"), "helo world\n");
+  writeFileSync(join(path, "notes.txt"), "one\n");
+  const seedGit = async (cwd: string, ...args: string[]) => {
+    const run = await tryGitAt(seedRoot, cwd, ...args);
+    if (run.code !== 0) throw new Error(`git ${args.join(" ")}: ${run.error}`);
+  };
+  await seedGit(path, "init", "-q", "-b", "main");
+  await seedGit(path, "add", "-A");
+  await seedGit(path, "commit", "-q", "-m", "seed");
+  await seedGit(path, "config", "user.name", "Test");
+  await seedGit(path, "config", "user.email", "test@example.com");
+  await seedGit(seedRoot, "init", "-q", "--bare", join(seedRoot, "remote.git"));
+  await seedGit(path, "remote", "add", "origin", ORIGIN);
+}, SLOW.timeout);
+
+afterAll(() => rmSync(seedRoot, { recursive: true, force: true }));
+
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "pr-55-finish-")));
   const path = join(root, "orders-api");
   home = join(root, "home");
   bare = join(root, "remote.git");
   ghDir = join(root, "gh");
-  mkdirSync(path);
   mkdirSync(ghDir);
   writeFileSync(join(ghDir, "gh"), STUB_GH);
   chmodSync(join(ghDir, "gh"), 0o755);
-  writeFileSync(join(path, "greeting.txt"), "helo world\n");
-  writeFileSync(join(path, "notes.txt"), "one\n");
-  await plain(path, "init", "-q", "-b", "main");
-  await plain(path, "add", "-A");
-  await plain(path, "commit", "-q", "-m", "seed");
-  await plain(path, "config", "user.name", "Test");
-  await plain(path, "config", "user.email", "test@example.com");
-  await plain(root, "init", "-q", "--bare", bare);
-  await plain(path, "remote", "add", "origin", ORIGIN);
+  cpSync(join(seedRoot, "orders-api"), path, { recursive: true });
+  cpSync(join(seedRoot, "remote.git"), bare, { recursive: true });
+  // The one setting that holds an absolute path of this test.
   await plain(path, "config", `url.${bare}.insteadOf`, ORIGIN);
   repo = { id: "orders-api" as RepoId, path, baseBranch: "main", worktreeFolder: ".tokama/wt", checks: [] };
   git = createGit({ runner: createProcessRunner() });

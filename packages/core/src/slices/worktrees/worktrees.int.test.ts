@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { existsSync,mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync,mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createGit, type Git } from "../../kernel/git/index.js";
 import { createProcessRunner } from "../../kernel/process/index.js";
 import type { ItemId } from "../../kernel/schemas/index.js";
@@ -62,18 +62,33 @@ async function finish(worktree: ItemWorktree, id: ItemId, title: string, text = 
 
 const exclude = () => readFileSync(join(repo.path, ".git", "info", "exclude"), "utf8");
 
-beforeEach(async () => {
+// The repo every test starts from is made once per file and copied: a fresh repo costs five git
+// processes, the copy none. Git refreshes the copied index on first use.
+let seedRoot: string;
+
+beforeAll(async () => {
+  seedRoot = realpathSync(mkdtempSync(join(tmpdir(), "tokama-worktrees-seed-")));
+  home = join(seedRoot, "home");
+  const seed = join(seedRoot, "orders-api");
+  mkdirSync(home);
+  mkdirSync(seed);
+  await plain(seed, "init", "-q", "-b", "main");
+  await plain(seed, "config", "user.name", "Test");
+  await plain(seed, "config", "user.email", "test@example.com");
+  writeFileSync(join(seed, "a.txt"), "one\n");
+  await plain(seed, "add", "-A");
+  await plain(seed, "commit", "-q", "-m", "seed");
+}, SLOW.timeout);
+afterAll(() => {
+  rmSync(seedRoot, { recursive: true, force: true });
+});
+
+beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "tokama-worktrees-test-")));
   home = join(root, "home");
   const path = join(root, "orders-api");
   mkdirSync(home);
-  mkdirSync(path);
-  await plain(path, "init", "-q", "-b", "main");
-  await plain(path, "config", "user.name", "Test");
-  await plain(path, "config", "user.email", "test@example.com");
-  writeFileSync(join(path, "a.txt"), "one\n");
-  await plain(path, "add", "-A");
-  await plain(path, "commit", "-q", "-m", "seed");
+  cpSync(join(seedRoot, "orders-api"), path, { recursive: true });
   repo = { path, baseBranch: "main", worktreeFolder: ".tokama/wt" };
   git = createGit({ runner: createProcessRunner({ parentEnv: { PATH: process.env["PATH"], HOME: home } }) });
 }, SLOW.timeout);
