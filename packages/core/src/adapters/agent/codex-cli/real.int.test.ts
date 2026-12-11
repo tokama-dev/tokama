@@ -35,8 +35,8 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
   });
   afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-  // Since Codex 0.177 a call without a login exits with "Not logged in" before `turn.started`. A made-up key and an address nobody listens on let it start a turn that cannot reach a model.
-  const fakeLogin = { CODEX_API_KEY: "sk-not-a-real-key", OPENAI_BASE_URL: "http://127.0.0.1:9" };
+  // Since Codex 0.177 a call without a login exits with "Not logged in" before `turn.started`. A made-up key lets the turn start; `startCall` points the call at a local address, so it fails there and reaches no outside host.
+  const fakeLogin = { CODEX_API_KEY: "sk-not-a-real-key" };
   const env = () => ({ PATH: `/usr/bin:/bin${delimiter}${dirname(process.execPath)}`, HOME: home, CODEX_HOME: join(root, "chome") });
 
   /** `codex sandbox` under the profile for a step, with the decoy home. */
@@ -95,17 +95,19 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     expect(result.out).not.toContain("200");
   });
 
-  /** Starts a call with the final argv in `cwd` until its first `turn.started` (made-up login, so no model call), and returns the JSON lines up to then. */
+  /** Starts a call with the final argv in `cwd` until its first `turn.started` (made-up login, local address, so no outside model call), and returns the JSON lines up to then. */
   async function startCall(edit: boolean, ownSetup: boolean): Promise<string[]> {
     // Codex CLI always has a shell: a step may not run without one.
     const built = buildArgs({ model: "gpt-6.2-sol", prompt: "hi", cwd: work, limits: { edit, shell: true, web: false } }, { tokamaHome: join(home, ".tokama"), ownSetup });
     if (!built.ok) throw new Error(built.error);
-    const child = spawn(codex ?? "", built.value, { cwd: work, env: { ...env(), ...fakeLogin }, stdio: ["pipe", "pipe", "pipe"] });
+    // Test-only, keeps the call local: Codex reads the address of its OpenAI provider from this config key, not from OPENAI_BASE_URL. The model call fails on the local address, after `turn.started`.
+    const argv = [...built.value.slice(0, -1), "-c", 'openai_base_url="http://127.0.0.1:9"', "-"];
+    const child = spawn(codex ?? "", argv, { cwd: work, env: { ...env(), ...fakeLogin }, stdio: ["pipe", "pipe", "pipe"] });
     child.stdin.end("hi\n");
     const lines: string[] = [];
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => void (stderr += chunk.toString()));
-    // The turn fails (nothing listens on the address), but only after `turn.started`: everything before it is what Codex says about the settings.
+    // The turn starts, then the call to the local address fails: everything before it is what Codex says about the settings.
     await new Promise<void>((resolve) => {
       let buffer = "";
       const stop = setTimeout(() => child.kill("SIGKILL"), 30_000);
@@ -127,7 +129,7 @@ describe.skipIf(!enabled)("the Codex CLI permission profile against the real san
     [false, true],
     [true, true],
     [true, false],
-  ])("starts a call with the final argv without an error or warning before the turn, with edit=%s and ownSetup=%s (made-up login, no model call)", async (edit, ownSetup) => {
+  ])("starts a call with the final argv without an error or warning before the turn, with edit=%s and ownSetup=%s (made-up login, local address, no outside model call)", async (edit, ownSetup) => {
     const before = await startCall(edit, ownSetup);
     expect(before.filter((line) => line.includes('"type":"error"')), "an error or warning before the turn").toEqual([]);
   });
